@@ -45,10 +45,10 @@ def composer(busy: bool = False, welcome: bool = False, status: str = "") -> str
     return (f'<div class="ls-composer" data-state="{"busy" if busy else "ready"}">'
             f'<div class="ls-chips-slot"></div>'
             f'<div class="ls-hint">{hint}</div>'  # client.js 가 글 입력칸으로 바꾼다(첫 화면 HTML은 입력칸이 지워져서)
+            f'<div class="ls-status">{status}</div>'  # 진행 상황은 입력칸 바로 아래, 버튼 줄은 항상 맨 아래
             f'<div class="ls-bar"><div class="ls-icon ls-plus ls-pick" role="button" tabindex="0" title="영상·PDF 올리기"></div>'
             f'<div class="ls-types">영상 · PDF · 최대 5시간</div>'
-            f'<div class="ls-icon ls-go" role="button" tabindex="0" title="보내기"></div></div>'
-            f'<div class="ls-status">{status}</div></div>')
+            f'<div class="ls-icon ls-go" role="button" tabindex="0" title="보내기"></div></div></div>')
 
 
 def dock_html(busy: bool = False, status: str = "") -> str:
