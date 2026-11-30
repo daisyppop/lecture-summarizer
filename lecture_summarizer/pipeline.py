@@ -121,8 +121,17 @@ def run(video_path: Optional[str] = None, pdf_path: Optional[str] = None,
 
             groq_notes = ""
             if segments:
-                record, keypoints, need_groq = _analyze_segments(gem, segments, page_index, s, out, step, log,
-                                                                 frames_future)
+                fast = None
+                if groq.enabled() and all(sg.sound for sg in segments):
+                    try:  # 가장 빠른 길: Groq 받아쓰기 → Gemini는 화면 묶음·교수님 언급을 한꺼번에
+                        fast = _fast_groq(gem, segments, slides, frames_future, page_index, s, out, step, log)
+                    except Exception as e:
+                        log(f"  빠른 분석 실패({e}) → 구간별 분석으로")
+                if fast:
+                    record, keypoints, need_groq = fast
+                else:
+                    record, keypoints, need_groq = _analyze_segments(gem, segments, page_index, s, out, step, log,
+                                                                     frames_future)
                 if frames_future is not None:
                     slides = frames_future.result()
                 if need_groq:  # Gemini 사용량이 바닥나서 교수님 언급을 못 찾은 경우
@@ -291,6 +300,75 @@ def _analyze_segments(gem: GeminiClient, segs: list[Segment], pages: str, s: Set
     need_groq = any(k is None for _, k in results)
     return ("\n".join(r for r, _ in results).strip(),
             [k for _, ks in results for k in (ks or [])], need_groq)
+
+
+SCREEN_BATCH = 20  # 화면 설명은 글이 길어서 20장씩 나눠 동시에 요청한다
+
+
+def _fast_groq(gem: GeminiClient, segs: list[Segment], slides: list, frames_future, pages: str,
+               s: Settings, out: Path, step, log):
+    """1) 모든 구간을 Groq로 동시에 받아쓰고 2) 화면 설명(20장씩)과 교수님 언급 찾기(받아쓴 글 전체 1번)를
+    Gemini에 동시에 요청한다. 구간마다 Gemini를 2번씩 부르던 방식보다 요청 수가 적고 기다림이 짧다."""
+    def transcribe(seg: Segment):
+        speech = speech_file(seg.sound, out / "speech" / f"s{seg.index:02d}.ogg")
+        return groq.to_lines(groq.GroqClient(log).transcribe(speech), seg.start, fmt_time)
+
+    with ThreadPoolExecutor(max_workers=max(1, min(len(segs), s.parallel_requests))) as pool:
+        voice = [ln for lines in pool.map(transcribe, segs) for ln in lines]
+    step(0.6, f"  받아쓰기 완료 ({len(voice)}줄) · 화면과 교수님 언급 분석 중...")
+    if frames_future is not None:
+        try:
+            slides = frames_future.result()
+        except Exception as e:
+            log(f"  화면 추출 실패: {e}")
+            slides = []
+    transcript = "\n".join(t for _, t in voice)
+    if not transcript:
+        return "(말소리가 없는 강의)", [], False
+
+    def screens(batch):
+        parts = _frame_parts(gem, batch, len(batch))
+        try:
+            text = gem.generate([*parts, prompts.SCREEN_PROMPT.format(pages=pages)])
+        except Exception as e:
+            log(f"  화면 설명 일부 건너뜀: {e}")
+            return []
+        return [(_seconds(m.group(1)) - 0.5, ln.strip()) for ln in text.splitlines()
+                if (m := STAMP_RE.match(ln.strip())) and "🖥" in ln]
+
+    def find_keys():
+        try:
+            text = gem.generate([prompts.KEYPOINT_TEXT_PROMPT.format(record=transcript[:MAX_RECORD_CHARS])])
+            return [ln.strip() for ln in text.splitlines() if KEY_RE.match(ln)]
+        except Exception as e:
+            log(f"  Gemini로 교수님 언급 찾기 실패({e}) → Groq로")
+            return None
+
+    batches = [slides[i:i + SCREEN_BATCH] for i in range(0, len(slides), SCREEN_BATCH)]
+    with ThreadPoolExecutor(max_workers=len(batches) + 1) as pool:
+        fut_keys = pool.submit(find_keys)
+        screen_lines = [ln for got in pool.map(screens, batches) for ln in got]
+        keys = fut_keys.result()
+    record = "\n".join(t for _, t in sorted(voice + screen_lines, key=lambda x: x[0]))
+    log(f"  화면 설명 {len(screen_lines)}장 · 교수님 언급 {'?' if keys is None else len(keys)}개")
+    if keys:
+        keys = [_fill_screen(k, screen_lines) for k in keys]
+    return record, keys or [], keys is None
+
+
+def _fill_screen(line: str, screen_lines: list) -> str:
+    """교수님 언급의 '그때 화면' 칸이 비어 있으면 그 시각 직전의 화면 설명으로 채운다."""
+    m = KEY_RE.match(line)
+    cells = [c.strip() for c in m.group(3).split("|")] + ["", "", "", ""]
+    if cells[2] and cells[2] not in "-–":
+        return line
+    sec = _seconds(m.group(1))
+    prior = [t for t in screen_lines if t[0] <= sec + 8 and sec - t[0] <= 240]
+    if not prior:
+        return line
+    desc = prior[-1][1].split("화면:", 1)[-1].strip()
+    cells[2] = desc[:140] + ("…" if len(desc) > 140 else "")
+    return f"- [{m.group(1)}] {m.group(2)} | " + " | ".join(cells[:4])
 
 
 def _groq_segment(gem: GeminiClient, seg: Segment, get_frame_parts, pages: str, out: Path, log):

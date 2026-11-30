@@ -211,32 +211,56 @@
         }
         if (!(f.type.startsWith("video/") || VIDEO_RE.test(f.name))) continue;
 
-        const dur = await getDuration(f).catch(() => 0);
-        if (dur && dur <= CFG.directMaxMin * 60 && f.size <= CFG.directMaxMB * 1048576) {
+        // 이름만 .mp4인 방송·녹화용 MPEG-TS 파일도 브라우저에서 직접 읽는다(브라우저 재생기로는 못 열어서 길이 확인도 건너뜀)
+        const fmt = window.LSMedia ? await window.LSMedia.sniff(f).catch(() => ({ kind: "mp4" })) : { kind: "mp4" };
+        let dur = fmt.kind === "ts" ? 0 : await getDuration(f).catch(() => 0);
+        if (fmt.kind !== "ts" && dur && dur <= CFG.directMaxMin * 60 && f.size <= CFG.directMaxMB * 1048576) {
           out.push(f); // 짧은 영상은 원본 그대로
           meta.items.push({ kind: "video", name: f.name, size: f.size, duration: dur, mode: "direct" });
           continue;
         }
 
-        const prog = { a: 0, v: 0 };
-        const show = () => status(`영상을 가볍게 줄이는 중… 소리 ${Math.round(prog.a * 100)}% · 화면 ${Math.round(prog.v * 100)}%`);
-        show();
-        const [a, v] = await Promise.allSettled([
-          extractAAC(f, (p) => { prog.a = p; show(); }),
-          captureFrames(f, dur, (p) => { prog.v = p; show(); }),
-        ]);
-        const frames = v.status === "fulfilled" ? v.value : [];
-        if (a.status === "fulfilled" && a.value) {
-          out.push(a.value, ...frames);
+        let audio = null, frames = [], why = "";
+        if (fmt.kind === "ts") {
+          try {
+            const r = await window.LSMedia.demuxTS(f, fmt, {
+              maxFrames: CFG.maxFrames,
+              onProgress: (p) => status(`영상을 가볍게 줄이는 중… ${Math.round(p * 100)}%`),
+            });
+            audio = new File([r.audio], stem(f.name) + (r.isMp3 ? ".mp3" : ".aac"), { type: r.audio.type });
+            frames = r.frames;
+            if (r.duration) dur = r.duration;
+          } catch (err) { why = "TS: " + (err && err.message); }
+        } else {
+          const prog = { a: 0, v: 0 };
+          const show = () => status(`영상을 가볍게 줄이는 중… 소리 ${Math.round(prog.a * 100)}% · 화면 ${Math.round(prog.v * 100)}%`);
+          show();
+          const [a, v] = await Promise.allSettled([
+            extractAAC(f, (p) => { prog.a = p; show(); }),
+            captureFrames(f, dur, (p) => { prog.v = p; show(); }),
+          ]);
+          frames = v.status === "fulfilled" ? v.value : [];
+          if (a.status === "fulfilled" && a.value) audio = a.value;
+          else why = String(a.reason || "empty");
+        }
+        // 받아쓰기용으로 소리를 아주 작게(16kHz 모노 Opus) — 업로드와 서버 전송이 몇 초로 줄어든다
+        let speech = null;
+        if (audio && /\.aac$/i.test(audio.name) && window.LSMedia) {
+          speech = await window.LSMedia.toSpeechOgg(audio, f.name,
+            (p) => status(`소리를 작게 압축하는 중… ${Math.round(p * 100)}%`)).catch(() => null);
+        }
+        const sound = speech || audio;
+        if (sound) {
+          out.push(sound, ...frames);
           meta.items.push({
-            kind: "compressed", name: f.name, size: f.size, duration: dur,
-            audio: a.value.name, audio_size: a.value.size, frames: frames.length,
+            kind: "compressed", name: f.name, size: f.size, duration: dur, container: fmt.kind,
+            audio: sound.name, audio_size: sound.size, frames: frames.length,
           });
         } else if (f.size <= CFG.rawMaxMB * 1048576) {
-          console.warn("소리 추출 실패 → 원본 업로드", a.reason);
+          console.warn("소리 추출 실패 → 원본 업로드", why);
           out.push(f, ...frames);  // 브라우저가 찍어 둔 화면도 함께 보내 서버가 다시 추출하지 않게
           meta.items.push({ kind: "video", name: f.name, size: f.size, duration: dur, mode: "raw", frames: frames.length,
-                            reason: String(a.reason || (a.value ? "" : "empty")).slice(0, 200) });
+                            container: fmt.kind, reason: why.slice(0, 200) });
         } else {
           clearChips();
           status(`이 영상은 브라우저에서 줄일 수 없고 ${CFG.rawMaxMB}MB를 넘어서 올릴 수 없어요. mp4로 바꿔서 다시 올려 주세요.`, true);

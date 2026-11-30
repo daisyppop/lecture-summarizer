@@ -17,6 +17,8 @@ from pathlib import Path
 
 import gradio as gr
 
+from lecture_summarizer.groq import enabled as groq_enabled
+
 from lecture_summarizer import limits
 from lecture_summarizer.chat import answer
 from lecture_summarizer.config import get_settings
@@ -313,10 +315,11 @@ FONTS = ('<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/p
          '<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Serif+KR:wght@500;600&display=swap">')
 HEAD = (
     FONTS + f'<link rel="icon" type="image/png" href="{static_url("favicon.png")}">' + "<script>window.LS_CFG = " + json.dumps({
-        "directMaxMin": s_cfg.direct_max_minutes, "directMaxMB": s_cfg.direct_max_mb,
+        "directMaxMin": 0 if groq_enabled() else s_cfg.direct_max_minutes,  # Groq를 쓰면 항상 브라우저에서 줄인다
+        "directMaxMB": s_cfg.direct_max_mb,
         "maxFrames": 150, "rawMaxMB": limits.MAX_UPLOAD_MB}) + ";</script>"
     + "".join(f'<script src="/gradio_api/file={(STATIC / n).resolve()}?v={int((STATIC / n).stat().st_mtime)}"></script>'
-              for n in ("mp4box.bundle.js", "client.js"))
+              for n in ("mp4box.bundle.js", "fastmedia.js", "client.js"))
 )
 
 with gr.Blocks(title="강의 정리 도우미", fill_height=True) as demo:

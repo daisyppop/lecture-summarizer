@@ -32,7 +32,7 @@ def get_settings() -> Settings:
         chunk_minutes=float(os.getenv("CHUNK_MINUTES", "15")),
         direct_max_minutes=float(os.getenv("DIRECT_MAX_MINUTES", "10")),
         direct_max_mb=float(os.getenv("DIRECT_MAX_MB", "150")),
-        request_interval=float(os.getenv("REQUEST_INTERVAL_SEC", "3")),
+        request_interval=float(os.getenv("REQUEST_INTERVAL_SEC", "1")),
         max_retries=int(os.getenv("MAX_RETRIES", "5")),
         whisper_model=os.getenv("WHISPER_MODEL", "openai/whisper-small"),
         max_frames_per_request=int(os.getenv("MAX_FRAMES_PER_REQUEST", "80")),
