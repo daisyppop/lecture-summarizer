@@ -36,7 +36,7 @@ def get_duration(path: str | Path) -> float:
                             capture_output=True, text=True)
     m = re.search(r"Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)", result.stderr)
     if not m:
-        raise ValueError(f"영상 길이를 읽을 수 없습니다: {path}")
+        raise ValueError("파일을 읽을 수 없어요. 손상됐거나 지원하지 않는 형식일 수 있어요.")
     h, mi, s = m.groups()
     return int(h) * 3600 + int(mi) * 60 + float(s)
 

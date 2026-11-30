@@ -103,11 +103,13 @@ def _hms(sec: float) -> str:
     h, m = sec // 3600, sec % 3600 // 60
     if h:
         return f"{h}시간 {m}분" if m else f"{h}시간"
-    return f"{max(m, 1)}분"
+    return f"{m}분" if m else f"{sec % 60}초"
 
 
 def _size(n: float) -> str:
-    return f"{n / 1073741824:.1f}GB" if n >= 1073741824 else f"{n / 1048576:.0f}MB"
+    if n >= 1073741824:
+        return f"{n / 1073741824:.1f}GB"
+    return f"{n / 1048576:.0f}MB" if n >= 1048576 else f"{max(n / 1024, 1):.0f}KB"
 
 
 def _describe(meta: dict, paths: list[str]) -> list[str]:
@@ -215,8 +217,9 @@ def process(files, history: list, request: gr.Request):
     if "err" in box:
         limits.release(user)  # 실패한 건 사용 횟수에서 빼준다
         status["metadata"] = {"title": "정리 실패", "status": "done"}
+        err = re.sub(r"(/[\w.\-]+)+", "", str(box["err"])).strip()  # 서버 내부 경로는 숨긴다
         history.append({"role": "assistant",
-                        "content": f"⚠️ 처리 중 문제가 생겼어요. 잠시 후 다시 올려 주세요.\n\n```\n{box['err']}\n```"})
+                        "content": f"⚠️ 처리 중 문제가 생겼어요. 잠시 후 다시 올려 주세요.\n\n```\n{err}\n```"})
     else:
         res = box["res"]
         status["metadata"] = {"title": "정리 완료", "status": "done"}
