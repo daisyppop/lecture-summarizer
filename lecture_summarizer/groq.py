@@ -21,7 +21,11 @@ MAX_INPUT_CHARS = 6000
 
 
 def api_key() -> str:
-    return os.getenv("GROQ_API_KEY", "").strip()
+    # 배포 서버에서 변수 이름을 GROQ_API_KEY 대신 groq / GROQ 로 넣어도 읽는다
+    for name in ("GROQ_API_KEY", "groq", "GROQ"):
+        if os.getenv(name, "").strip():
+            return os.getenv(name).strip()
+    return ""
 
 
 def enabled() -> bool:
