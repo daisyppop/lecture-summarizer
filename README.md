@@ -8,7 +8,9 @@
 
 ![화면](docs/screenshot.png)
 
-**배포 주소:** (배포 후 채워 넣기)
+**배포 주소:** https://lecture-summarizer-tgsr.onrender.com (접속 비밀번호는 팀원에게 따로 공유, 아이디 `user`)
+
+> 무료 서버라 한동안 접속이 없으면 잠들어서, 처음 열 때 1분 정도 걸릴 수 있습니다.
 
 <!-- 실제 강의로 돌린 데모: docs/demo.gif 를 추가하고 아래 줄 주석을 해제하세요 -->
 <!-- ![demo](docs/demo.gif) -->

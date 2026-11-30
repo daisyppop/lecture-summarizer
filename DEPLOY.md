@@ -27,7 +27,9 @@ Render 무료 플랜은 메모리가 512MB라서 배포판은 아래처럼 동�
 
 ## 2. 코드 수정 후 다시 배포
 
-GitHub의 main 브랜치에 push(또는 PR merge)하면 Render가 자동으로 다시 배포합니다.
+현재 서비스는 공개 저장소 주소로 연결되어 있어 **자동 배포가 꺼져 있습니다.**
+main 브랜치에 push(또는 PR merge)한 뒤 Render 서비스 화면의 **Manual Deploy → Deploy latest commit**을 누르면 반영됩니다.
+(Render에 GitHub 계정을 연결하면 push할 때마다 자동으로 배포되게 바꿀 수 있습니다.)
 
 ## 참고
 
