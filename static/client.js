@@ -7,7 +7,7 @@
  *   2) 화면: 영상을 일정 간격으로 훑으며 화면이 바뀐 순간만 캡처한다(슬라이드 넘김 감지)
  *   3) 짧고 작은 영상은 줄이지 않고 원본 그대로 보낸다(화면+소리를 Gemini가 직접 봄)
  *   4) 줄이기에 실패하면(mp4가 아님 등) 용량 한도 안에서 원본을 올리고 서버가 처리한다
- * 결과 파일과 meta.json 을 숨겨둔 Gradio 파일칸(#ls-payload)에 넣어 서버로 보낸다.
+ * 결과는 진행률이 보이게 직접 업로드하고(gradio_api/upload), 받은 경로를 숨겨둔 칸(#ls-job)으로 서버에 넘긴다.
  */
 (() => {
   const CFG = Object.assign(
@@ -25,7 +25,9 @@
     document.querySelectorAll(".ls-pick").forEach((el) => el.classList.toggle("compressing", b));
   };
   const serverBusy = () => !!document.querySelector('.ls-pick[data-state="busy"]');
-  const mb = (n) => (n / 1048576).toFixed(n > 104857600 ? 0 : 1) + "MB";
+  const mb = (n) => n >= 1073741824 ? (n / 1073741824).toFixed(1) + "GB"
+    : n >= 1048576 ? (n / 1048576).toFixed(n > 104857600 ? 0 : 1) + "MB"
+    : Math.max(1, Math.round(n / 1024)) + "KB";
   const stem = (name) => name.replace(/\.[^.]+$/, "");
   const once = (el, ev, ms) => new Promise((res, rej) => {
     const t = setTimeout(() => { el.removeEventListener(ev, h); rej(new Error(ev + " timeout")); }, ms);
@@ -82,8 +84,40 @@
   });
 
   // ---------- 메인 처리 ----------
+  // 파일을 고르자마자 입력창에 '무엇을 올렸는지' 바로 보여준다(영상 확인·압축 전에)
+  const esc = (t) => t.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+  function showSelected(files) {
+    const chips = files.map((f) => {
+      const kind = /\.pdf$/i.test(f.name) ? "PDF" : (f.type.startsWith("audio/") || AUDIO_RE.test(f.name)) ? "소리" : "영상";
+      return `<span class="ls-chip"><b>${kind}</b>${esc(f.name)}<i>${mb(f.size)}</i></span>`;
+    }).join("");
+    document.querySelectorAll(".ls-composer .ls-text").forEach((el) => { el.innerHTML = `<div class="ls-chips">${chips}</div>`; });
+    status("파일을 확인하는 중…");
+  }
+
+  // 진행률이 보이는 업로드 (Gradio 업로드 주소로 직접 보낸다)
+  function uploadWithProgress(files, onProgress) {
+    return new Promise((resolve, reject) => {
+      const fd = new FormData();
+      files.forEach((f) => fd.append("files", f, f.name));
+      const xhr = new XMLHttpRequest();
+      xhr.open("POST", new URL("gradio_api/upload", location.href).toString());
+      xhr.upload.onprogress = (e) => { if (e.lengthComputable) onProgress(e.loaded, e.total); };
+      xhr.onload = () => {
+        if (xhr.status >= 200 && xhr.status < 300) {
+          try { resolve(JSON.parse(xhr.responseText)); } catch (e) { reject(e); }
+        } else reject(new Error(xhr.status === 413 ? "파일이 너무 커요" : `업로드 실패 (${xhr.status})`));
+      };
+      xhr.onerror = () => reject(new Error("네트워크 오류로 업로드에 실패했어요"));
+      xhr.send(fd);
+    });
+  }
+
+  const fmtSec = (s) => (s >= 60 ? `${Math.floor(s / 60)}분 ${Math.round(s % 60)}초` : `${Math.max(1, Math.round(s))}초`);
+
   async function handle(files) {
     setBusy(true);
+    showSelected(files);
     try {
       const out = [];
       const meta = { items: [] };
@@ -132,15 +166,20 @@
       }
       if (!out.length) { status("강의 영상이나 PDF 파일을 올려 주세요."); return; }
 
-      out.push(new File([JSON.stringify(meta)], "meta.json", { type: "application/json" }));
       const total = out.reduce((s, x) => s + x.size, 0);
-      status(`올리는 중… (${mb(total)})`);
-      const inp = document.querySelector("#ls-payload input[type=file]");
-      if (!inp) throw new Error("업로드 칸을 찾지 못했어요. 새로고침해 주세요.");
-      const dt = new DataTransfer();
-      out.forEach((x) => dt.items.add(x));
-      inp.files = dt.files;
-      inp.dispatchEvent(new Event("change", { bubbles: true }));
+      const t0 = performance.now();
+      status(`올리는 중… 0% · 0MB / ${mb(total)}`);
+      const paths = await uploadWithProgress(out, (done, all) => {
+        const pct = Math.floor((done / all) * 100);
+        const sec = (performance.now() - t0) / 1000;
+        const left = done > 0 && sec > 1 ? ((all - done) / (done / sec)) : 0;
+        status(`올리는 중… ${pct}% · ${mb(done)} / ${mb(all)}` + (left > 1 ? ` · 약 ${fmtSec(left)} 남음` : ""));
+      });
+      status("올리기 완료 · 분석을 시작해요…");
+      const box = document.querySelector("#ls-job textarea, #ls-job input");
+      if (!box) throw new Error("화면을 새로고침해 주세요.");
+      box.value = JSON.stringify({ paths, meta });
+      box.dispatchEvent(new Event("input", { bubbles: true }));
     } catch (err) {
       console.error(err);
       status("처리 중 문제가 생겼어요: " + err.message);

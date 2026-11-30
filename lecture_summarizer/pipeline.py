@@ -149,13 +149,21 @@ def _analyze_sound(gem: GeminiClient, audio: Path, slides: list[SlideFrame], ctx
             start=fmt_time(ch.start), end=fmt_time(ch.end),
             media_desc=prompts.MEDIA_DESC["compressed" if in_range else "audio"],
             pdf_summary=ctx["pdf_summary"])
-        note = _ask_with_sound(gem, ch.path, ch.start,
-                               _frame_parts(gem, in_range, s.max_frames_per_request), prompt, s, out, log)
+        head = f"## 구간 {ch.index + 1} ({fmt_time(ch.start)}~{fmt_time(ch.end)})\n\n"
+        try:
+            note = _ask_with_sound(gem, ch.path, ch.start,
+                                   _frame_parts(gem, in_range, s.max_frames_per_request), prompt, s, out, log)
+        except Exception as e:  # 한 구간이 실패해도 나머지로 정리본을 만든다
+            log(f"  구간 {ch.index + 1}/{len(chunks)} 분석 실패: {e}")
+            return None, head + "(이 구간은 분석하지 못했어요)"
         log(f"  구간 {ch.index + 1}/{len(chunks)} 완료 ({fmt_time(ch.start)}~{fmt_time(ch.end)})")
-        return f"## 구간 {ch.index + 1} ({fmt_time(ch.start)}~{fmt_time(ch.end)})\n\n{note}"
+        return True, head + note
 
     with ThreadPoolExecutor(max_workers=max(1, s.parallel_requests)) as pool:
-        notes = list(pool.map(analyze, chunks))
+        results = list(pool.map(analyze, chunks))
+    if not any(ok for ok, _ in results):
+        raise RuntimeError("모든 구간 분석에 실패했어요. 잠시 후 다시 시도해 주세요.")
+    notes = [n for _, n in results]
     for i, n in enumerate(notes):
         (out / f"note_{i:02d}.md").write_text(n, encoding="utf-8")
 

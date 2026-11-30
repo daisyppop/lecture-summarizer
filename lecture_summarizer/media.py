@@ -30,8 +30,35 @@ def _run(args: list[str]) -> None:
         raise RuntimeError(f"ffmpeg 실패: {result.stderr.strip()}")
 
 
+ADTS_RATES = [96000, 88200, 64000, 48000, 44100, 32000, 24000, 22050, 16000, 12000, 11025, 8000, 7350]
+
+
+def adts_frames(path: str | Path) -> tuple[list[tuple[int, int]], int]:
+    """AAC(ADTS) 파일의 프레임 위치 목록 [(시작 바이트, 길이)]과 샘플레이트.
+    ADTS는 길이 정보가 없어 ffmpeg는 비트레이트로 어림하는데(10% 가까이 틀림),
+    프레임 헤더를 직접 세면 정확한 길이와 자를 위치를 알 수 있다."""
+    data = Path(path).read_bytes()
+    frames, i, n, rate = [], 0, len(data), 0
+    while i + 7 <= n:
+        if data[i] != 0xFF or (data[i + 1] & 0xF6) != 0xF0:  # 동기 신호가 아니면 다음 바이트부터 다시 찾기
+            i += 1
+            continue
+        length = ((data[i + 3] & 0x03) << 11) | (data[i + 4] << 3) | (data[i + 5] >> 5)
+        if length < 7 or i + length > n:
+            break
+        if not rate:
+            rate = ADTS_RATES[min((data[i + 2] >> 2) & 0x0F, 12)]
+        frames.append((i, length))
+        i += length
+    return frames, rate or 44100
+
+
 def get_duration(path: str | Path) -> float:
-    """영상/음성 길이(초)."""
+    """영상/음성 길이(초). AAC(ADTS)는 프레임을 세서 정확히 계산한다."""
+    if Path(path).suffix.lower() == ".aac":
+        frames, rate = adts_frames(path)
+        if frames:
+            return len(frames) * 1024 / rate
     result = subprocess.run([ffmpeg_bin(), "-hide_banner", "-i", str(path)],
                             capture_output=True, text=True)
     m = re.search(r"Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)", result.stderr)
@@ -108,11 +135,35 @@ def extract_audio_fast(video: str | Path, out_dir: Path) -> Path:
     return out
 
 
+def _split_adts(audio: Path, out_dir: Path, chunk_sec: float) -> list[Chunk]:
+    """AAC(ADTS)는 프레임 경계에서 바이트를 그대로 잘라 붙인다. 빈 조각이나 깨진 조각이 생길 수 없다."""
+    frames, rate = adts_frames(audio)
+    per_chunk = max(1, int(chunk_sec * rate / 1024))
+    total = len(frames)
+    bounds, start = [], 0
+    while start < total:
+        end = min(start + per_chunk, total)
+        if total - end < per_chunk * 0.25:  # 끝에 아주 짧게 남으면 앞 구간에 붙인다
+            end = total
+        bounds.append((start, end))
+        start = end
+    data = audio.read_bytes()
+    chunks = []
+    for i, (a, b) in enumerate(bounds):
+        out = out_dir / f"chunk_{i:02d}.aac"
+        first, last = frames[a], frames[b - 1]
+        out.write_bytes(data[first[0]:last[0] + last[1]])
+        chunks.append(Chunk(i, out, a * 1024 / rate, b * 1024 / rate))
+    return chunks
+
+
 def split_audio(audio: str | Path, out_dir: Path, chunk_sec: float) -> list[Chunk]:
     """소리를 chunk_sec 단위로 자른다(재인코딩 없음)."""
     audio = Path(audio)
-    duration = get_duration(audio)
     out_dir.mkdir(parents=True, exist_ok=True)
+    if audio.suffix.lower() == ".aac" and adts_frames(audio)[0]:
+        return _split_adts(audio, out_dir, chunk_sec)
+    duration = get_duration(audio)
     fmt = ["-f", "adts"] if audio.suffix.lower() == ".aac" else []
     chunks, start, i = [], 0.0, 0
     while start < duration - 1:
@@ -122,7 +173,8 @@ def split_audio(audio: str | Path, out_dir: Path, chunk_sec: float) -> list[Chun
         out = out_dir / f"chunk_{i:02d}{audio.suffix}"
         _run(["-y", "-ss", f"{start:.2f}", "-i", str(audio), "-t", f"{end - start:.2f}",
               "-c", "copy", *fmt, str(out)])
-        chunks.append(Chunk(i, out, start, end))
+        if out.exists() and out.stat().st_size > 1024:  # 비어 있는 조각은 버린다
+            chunks.append(Chunk(len(chunks), out, start, end))
         start, i = end, i + 1
     return chunks
 

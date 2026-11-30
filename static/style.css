@@ -19,7 +19,7 @@
 body, gradio-app, .gradio-container { background: var(--ls-bg) !important; }
 .gradio-container { width: 100% !important; max-width: 760px !important; margin: 0 auto !important;
   padding: 0 16px !important; font-family: var(--ls-sans) !important; color: var(--ls-ink); }
-footer, #ls-payload { display: none !important; }
+footer, #ls-job { display: none !important; }
 .gradio-container .main, .gradio-container .wrap, .gradio-container .contain { background: transparent !important; }
 
 /* ---------- 대화 영역 ---------- */
@@ -74,7 +74,8 @@ footer, #ls-payload { display: none !important; }
 #chat .placeholder, #chat .placeholder-content { width: 100% !important; height: 100% !important; display: flex !important;
   align-items: center !important; justify-content: center !important; }
 .ls-welcome { width: 100%; max-width: 680px; margin: 0 auto; text-align: center; padding-bottom: 8vh; }
-.ls-mark { width: 30px; height: 30px; margin: 0 auto 14px; color: var(--ls-ink); opacity: .85; }
+.ls-mark { width: 30px; height: 30px; margin: 0 auto 14px; background: var(--ls-ink); opacity: .85;
+  -webkit-mask: url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A//www.w3.org/2000/svg%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%221.6%22%20stroke-linecap%3D%22round%22%3E%3Cpath%20d%3D%22M12%203v18M3%2012h18M5.6%205.6l12.8%2012.8M18.4%205.6%205.6%2018.4%22/%3E%3C/svg%3E") center / contain no-repeat; mask: url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A//www.w3.org/2000/svg%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%221.6%22%20stroke-linecap%3D%22round%22%3E%3Cpath%20d%3D%22M12%203v18M3%2012h18M5.6%205.6l12.8%2012.8M18.4%205.6%205.6%2018.4%22/%3E%3C/svg%3E") center / contain no-repeat; }
 .ls-welcome h1 { font-family: var(--ls-serif) !important; font-size: 34px !important; font-weight: 500 !important;
   letter-spacing: -0.6px; color: var(--ls-ink) !important; margin: 0 0 28px !important; line-height: 1.3 !important; }
 .ls-welcome .ls-foot { margin-top: 14px; font-size: 12.5px; color: var(--ls-sub); }
@@ -91,12 +92,16 @@ footer, #ls-payload { display: none !important; }
 .ls-composer:focus-visible { outline: 2px solid #b9b2a3; outline-offset: 2px; }
 .ls-composer .ls-text { font-size: 15.5px; color: var(--ls-sub); min-height: 26px; }
 .ls-composer .ls-bar { display: flex; align-items: center; gap: 10px; margin-top: 18px; }
-.ls-composer .ls-plus { width: 32px; height: 32px; border: 1px solid var(--ls-line); border-radius: 10px;
-  display: inline-flex; align-items: center; justify-content: center; color: var(--ls-ink); }
-.ls-composer .ls-types { font-size: 12.5px; color: var(--ls-sub); }
-.ls-composer .ls-go { margin-left: auto; width: 34px; height: 34px; border-radius: 10px; background: var(--ls-accent);
-  color: var(--ls-bg); display: inline-flex; align-items: center; justify-content: center; }
-.ls-composer svg { width: 16px; height: 16px; }
+.ls-composer .ls-icon { flex: none; width: 34px; height: 34px; border-radius: 10px; display: grid; place-items: center;
+  line-height: 0; padding: 0; margin: 0; box-sizing: border-box; }
+.ls-composer .ls-plus { border: 1px solid var(--ls-line); background: transparent; color: var(--ls-ink); }
+.ls-composer:hover .ls-plus { background: var(--ls-user); }
+.ls-composer .ls-types { font-size: 12.5px; color: var(--ls-sub); line-height: 1; }
+.ls-composer .ls-go { margin-left: auto; background: var(--ls-accent); color: var(--ls-bg); }
+.ls-composer .ls-icon::before { content: ""; width: 17px; height: 17px; background: currentColor;
+  -webkit-mask: var(--ls-ico) center / contain no-repeat; mask: var(--ls-ico) center / contain no-repeat; }
+.ls-composer .ls-plus { --ls-ico: url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A//www.w3.org/2000/svg%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%222%22%20stroke-linecap%3D%22round%22%3E%3Cpath%20d%3D%22M12%205v14M5%2012h14%22/%3E%3C/svg%3E"); }
+.ls-composer .ls-go { --ls-ico: url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A//www.w3.org/2000/svg%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%222.2%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%3E%3Cpath%20d%3D%22M12%2019V5M5%2012l7-7%207%207%22/%3E%3C/svg%3E"); }
 
 .ls-status:empty { display: none; }
 .ls-status { margin-top: 10px; font-size: 13px; color: var(--ls-sub); display: flex; align-items: center; gap: 8px; }
@@ -125,7 +130,12 @@ body.ls-drag::after { content: "여기에 놓으면 바로 정리를 시작해�
 #chat .bot-row .message, #chat .bot-row .message-content { width: 100% !important; max-width: 100% !important; }
 #chat .bot .prose ul { list-style: disc !important; }
 #chat .bot .prose ol { list-style: decimal !important; }
-.ls-composer .ls-go svg { stroke: var(--ls-bg) !important; color: var(--ls-bg) !important; }
-.ls-composer .ls-plus svg { stroke: var(--ls-ink) !important; }
 /* 한국어는 단어 단위로 줄바꿈 */
 .ls-welcome h1, .ls-welcome .ls-foot, .ls-composer .ls-text, #chat .prose { word-break: keep-all; overflow-wrap: anywhere; }
+
+/* 고른 파일을 바로 보여주는 칩 */
+.ls-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.ls-chip { display: inline-flex; align-items: center; gap: 8px; max-width: 100%; padding: 6px 10px; border-radius: 10px;
+  background: var(--ls-user); color: var(--ls-ink); font-size: 13.5px; line-height: 1.3; }
+.ls-chip b { font-size: 11.5px; font-weight: 600; color: var(--ls-sub); }
+.ls-chip i { font-style: normal; font-size: 12px; color: var(--ls-sub); }

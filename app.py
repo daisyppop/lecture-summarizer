@@ -26,12 +26,10 @@ VIDEO_EXT = {".mp4", ".mov", ".mkv", ".webm", ".avi", ".m4v"}
 STATIC = Path(__file__).parent / "static"
 gr.set_static_paths(paths=[STATIC])
 
-ICON_MARK = ('<svg class="ls-mark" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" '
-             'stroke-linecap="round"><path d="M12 3v18M3 12h18M5.6 5.6l12.8 12.8M18.4 5.6 5.6 18.4"/></svg>')
-ICON_PLUS = ('<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">'
-             '<path d="M12 5v14M5 12h14"/></svg>')
-ICON_UP = ('<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" '
-           'stroke-linejoin="round"><path d="M12 19V5M5 12l7-7 7 7"/></svg>')
+# 아이콘은 style.css 에서 그린다(첫 화면의 HTML은 Gradio가 정리하면서 SVG 속성을 지워 버리기 때문)
+ICON_MARK = '<div class="ls-mark"></div>'
+ICON_PLUS = ""
+ICON_UP = ""
 
 
 def composer(busy: bool = False) -> str:
@@ -39,8 +37,8 @@ def composer(busy: bool = False) -> str:
     text = "정리하는 중이에요. 잠시만 기다려 주세요" if busy else "강의 영상이나 PDF를 끌어다 놓거나, 눌러서 선택하세요"
     return (f'<div class="ls-composer ls-pick" role="button" tabindex="0" data-state="{"busy" if busy else "ready"}">'
             f'<div class="ls-text">{text}</div>'
-            f'<div class="ls-bar"><span class="ls-plus">{ICON_PLUS}</span>'
-            f'<span class="ls-types">영상 · PDF · 최대 5시간</span><span class="ls-go">{ICON_UP}</span></div>'
+            f'<div class="ls-bar"><div class="ls-icon ls-plus">{ICON_PLUS}</div>'
+            f'<div class="ls-types">영상 · PDF · 최대 5시간</div><div class="ls-icon ls-go">{ICON_UP}</div></div>'
             '<div class="ls-status"></div></div>')
 
 
@@ -69,13 +67,6 @@ CSS = (STATIC / "style.css").read_text(encoding="utf-8")
 
 AUDIO_EXT = {".aac", ".mp3", ".m4a", ".wav", ".ogg", ".flac", ".opus"}
 FRAME_RE = re.compile(r"^frame_(\d+)\.jpg$")
-def _paths(files) -> list[str]:
-    if not files:
-        return []
-    files = files if isinstance(files, list) else [files]
-    return [f if isinstance(f, str) else getattr(f, "name", None) or f.get("path") for f in files]
-
-
 def _hms(sec: float) -> str:
     sec = int(sec)
     h, m = sec // 3600, sec % 3600 // 60
@@ -111,19 +102,23 @@ def _describe(meta: dict, paths: list[str]) -> list[str]:
     return lines
 
 
-def process(files, history: list, request: gr.Request):
-    paths = _paths(files)
-    meta: dict = {}
+def process(job: str, history: list, request: gr.Request):
+    """브라우저(client.js)가 올린 파일 경로와 설명(meta)을 받아 정리한다.
+    경로는 이 서버의 업로드 기록(demo.upload_file_set)에 있는 것만 받는다(다른 파일 읽기 방지)."""
+    try:
+        data = json.loads(job or "{}")
+    except json.JSONDecodeError:
+        data = {}
+    meta: dict = data.get("meta") or {}
+    uploaded = demo.upload_file_set
+    paths = [p for p in (data.get("paths") or []) if isinstance(p, str) and p in uploaded]
+    if not paths:
+        return
     frames: list[tuple[float, str]] = []
     video = audio = pdf = None
     for p in paths:
         name, ext = Path(p).name, Path(p).suffix.lower()
-        if name == "meta.json":
-            try:
-                meta = json.loads(Path(p).read_text(encoding="utf-8"))
-            except Exception:
-                meta = {}
-        elif FRAME_RE.match(name):
+        if FRAME_RE.match(name):
             frames.append((float(FRAME_RE.match(name).group(1)), p))
         elif ext in VIDEO_EXT:
             video = video or p
@@ -139,7 +134,7 @@ def process(files, history: list, request: gr.Request):
 
     def reply(text):
         history.append({"role": "assistant", "content": text})
-        return history, ready, None
+        return history, ready
 
     if not (video or audio or pdf):
         yield reply("강의 영상(mp4 등)이나 PDF 파일을 올려 주세요.")
@@ -166,7 +161,7 @@ def process(files, history: list, request: gr.Request):
     status = {"role": "assistant", "content": "",
               "metadata": {"title": "정리하는 중...", "status": "pending"}}
     history.append(status)
-    yield history, busy, None
+    yield history, busy
 
     title = next((Path(it["name"]).stem for it in meta.get("items", []) if it.get("kind") != "pdf"),
                  Path(video or audio or pdf).stem)
@@ -190,7 +185,7 @@ def process(files, history: list, request: gr.Request):
         lines.append(msg)
         status["content"] = "\n".join(f"- {line.strip()}" for line in lines[-30:])
         status["metadata"]["title"] = msg.strip()[:60]
-        yield history, busy, None
+        yield history, busy
 
     if "err" in box:
         limits.release(user)  # 실패한 건 사용 횟수에서 빼준다
@@ -205,7 +200,7 @@ def process(files, history: list, request: gr.Request):
         md = re.sub(r"\*\*([^*\n]+?)\*\*", r"<strong>\1</strong>", res.summary_md)
         history.append({"role": "assistant", "content": md})
         history.append({"role": "assistant", "content": {"path": str(res.zip_path)}})
-    yield history, ready, None
+    yield history, ready
 
 
 s_cfg = get_settings()
@@ -224,9 +219,9 @@ with gr.Blocks(title="강의 정리 도우미", fill_height=True) as demo:
                          placeholder=WELCOME, scale=1, buttons=[],
                          allow_file_downloads=True)
     pick = gr.HTML(dock_html(False), elem_id="ls-dock")
-    payload = gr.File(file_count="multiple", elem_id="ls-payload", show_label=False)
+    job = gr.Textbox(elem_id="ls-job", show_label=False, container=False, lines=1)  # client.js 가 채움(숨김)
 
-    payload.upload(process, [payload, chatbot], [chatbot, pick, payload])
+    job.change(process, [job, chatbot], [chatbot, pick])  # 매번 경로가 달라 같은 값이 반복되지 않음
 
 
 if __name__ == "__main__":
