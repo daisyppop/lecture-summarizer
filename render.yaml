@@ -9,6 +9,8 @@ services:
     envVars:
       - key: PYTHON_VERSION
         value: 3.12.7
+      - key: PYTHONUNBUFFERED   # print 로그가 바로 Render Logs에 보이도록
+        value: "1"
       - key: ENABLE_TRANSCRIPT
         value: "0"
       - key: SLIDE_DETECTION

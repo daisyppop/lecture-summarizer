@@ -21,7 +21,9 @@ class GeminiClient:
     def __init__(self, settings: Settings, log: Callable[[str], None] = print):
         if not settings.api_key:
             raise RuntimeError(".env 파일에 GEMINI_API_KEY를 넣어주세요. (.env.example 참고)")
-        self.client = genai.Client(api_key=settings.api_key)
+        # 응답이 없을 때 무한정 기다리지 않도록 요청 타임아웃(3분)을 건다.
+        self.client = genai.Client(api_key=settings.api_key,
+                                   http_options=types.HttpOptions(timeout=180_000))
         self.s = settings
         self.log = log
         self._last_request = 0.0
@@ -35,9 +37,14 @@ class GeminiClient:
 
     def upload(self, path: str | Path):
         """Files API로 업로드하고 처리(PROCESSING)가 끝날 때까지 기다린다."""
+        self.log(f"  파일 업로드 중: {Path(path).name}")
         f = self.client.files.upload(file=str(path))
+        waited = 0
         while f.state and f.state.name == "PROCESSING":
+            if waited >= 600:
+                raise RuntimeError("Gemini 파일 처리가 10분 넘게 끝나지 않았습니다.")
             time.sleep(5)
+            waited += 5
             f = self.client.files.get(name=f.name)
         if f.state and f.state.name == "FAILED":
             raise RuntimeError(f"Gemini 파일 처리 실패: {path}")
@@ -58,6 +65,7 @@ class GeminiClient:
         delay = 15
         for attempt in range(1, self.s.max_retries + 1):
             self._throttle()
+            self.log(f"  Gemini 응답 기다리는 중 ({self.s.model})")
             try:
                 resp = self.client.models.generate_content(
                     model=self.s.model, contents=contents, config=config)
@@ -65,6 +73,13 @@ class GeminiClient:
             except errors.APIError as e:
                 if e.code in RETRYABLE and attempt < self.s.max_retries:
                     self.log(f"  Gemini 오류 {e.code} → {delay}초 후 재시도 ({attempt}/{self.s.max_retries})")
+                    time.sleep(delay)
+                    delay = min(delay * 2, 120)
+                    continue
+                raise
+            except Exception as e:  # 네트워크 타임아웃 등
+                if attempt < self.s.max_retries and "timeout" in type(e).__name__.lower():
+                    self.log(f"  응답 시간 초과 → {delay}초 후 재시도 ({attempt}/{self.s.max_retries})")
                     time.sleep(delay)
                     delay = min(delay * 2, 120)
                     continue

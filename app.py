@@ -123,7 +123,9 @@ def process(files, history: list, request: gr.Request):
         try:
             box["res"] = run(video_path=video, pdf_path=pdf, mode="auto",
                              title=Path(video or pdf).stem, on_log=q.put)
-        except Exception as e:  # 오류는 대화창에 보여준다
+        except Exception as e:  # 오류는 대화창에 보여주고 서버 로그에도 남긴다
+            import traceback
+            traceback.print_exc()
             box["err"] = e
         finally:
             q.put(None)
