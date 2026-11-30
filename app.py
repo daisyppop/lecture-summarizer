@@ -80,7 +80,7 @@ def process(files, history: list, request: gr.Request):
     video = next((p for p in paths if Path(p).suffix.lower() in VIDEO_EXT), None)
     pdf = next((p for p in paths if Path(p).suffix.lower() == ".pdf"), None)
     busy = gr.UploadButton(value=None, interactive=False, label="정리하는 중...")
-    ready = gr.UploadButton(value=None, interactive=True, label="📎  강의 영상 · PDF 올리기")
+    ready = gr.UploadButton(value=None, interactive=True, label="강의 영상 · PDF 올리기")
 
     if paths:  # 올린 파일은 큰 미리보기 대신 이름만 간단히 보여준다
         names = [("🎬 " if Path(p).suffix.lower() in VIDEO_EXT else "📄 ") + Path(p).name for p in paths]
@@ -155,7 +155,7 @@ with gr.Blocks(title="강의 정리 도우미", fill_height=True) as demo:
     chatbot = gr.Chatbot(elem_id="chat", show_label=False, container=False,
                          placeholder=WELCOME, scale=1, buttons=[],
                          allow_file_downloads=True)
-    upload = gr.UploadButton("📎  강의 영상 · PDF 올리기", elem_id="upload",
+    upload = gr.UploadButton("강의 영상 · PDF 올리기", elem_id="upload",
                              file_types=["video", ".pdf"], file_count="multiple",
                              variant="secondary")
     gr.HTML(f'<div id="hint">1인당 하루 {limits.PER_USER_DAILY}회 · 영상 {limits.MAX_VIDEO_MINUTES:g}분 · '
