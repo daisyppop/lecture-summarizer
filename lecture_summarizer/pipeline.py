@@ -8,6 +8,7 @@
   - 긴 강의            → 소리를 구간으로 나눠(재인코딩 없음) 동시에 분석한 뒤 합침
   - PDF만             → 강의자료만으로 정리
 """
+import re
 import shutil
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
@@ -94,9 +95,11 @@ def run(video_path: Optional[str] = None, pdf_path: Optional[str] = None,
                 step(0.2, f"영상({fmt_time(duration)}, {size_mb:.0f}MB)을 통째로 분석 중...")
                 try:
                     f = gem.upload(video)
-                    final = gem.generate(
-                        [f, prompts.SINGLE_PROMPT.format(media_desc=prompts.MEDIA_DESC["video"], **ctx)],
-                        low_res_media=True)
+                    with ThreadPoolExecutor(max_workers=2) as pool:
+                        fut_sum = pool.submit(gem.generate, [f, prompts.SINGLE_PROMPT.format(
+                            media_desc=prompts.MEDIA_DESC["video"], **ctx)], True)
+                        fut_ann = pool.submit(_find_announcements, gem, [f], 0.0, log)
+                        final = _with_announcements(fut_sum.result(), fut_ann.result())
                 except Exception as e:
                     log(f"  영상 그대로 분석 실패({e}) → 소리+화면 방식으로 전환")
             if final is None:
@@ -110,7 +113,8 @@ def run(video_path: Optional[str] = None, pdf_path: Optional[str] = None,
 
         else:  # PDF만
             step(0.6, "강의자료로 정리본 작성 중...")
-            final = gem.generate([prompts.FINAL_PROMPT.format(notes="(영상 없음 - 강의자료만으로 정리)", **ctx)])
+            final = gem.generate([prompts.FINAL_PROMPT.format(
+                notes="(영상 없음 - 강의자료만으로 정리)", announcements="(없음)", **ctx)])
     finally:
         gem.cleanup()
 
@@ -137,8 +141,11 @@ def _analyze_sound(gem: GeminiClient, audio: Path, slides: list[SlideFrame], ctx
     if duration <= chunk_sec * 1.25:  # 한 번에 정리 (요청 1번이라 가장 빠름)
         step(0.4, f"강의 {fmt_time(duration)} 분량을 한 번에 정리 중... (화면 {len(slides)}장)")
         prompt = prompts.SINGLE_PROMPT.format(media_desc=prompts.MEDIA_DESC[kind], **ctx)
-        return _ask_with_sound(gem, audio, 0.0, _frame_parts(gem, slides, s.max_frames_per_request),
-                               prompt, s, out, log)
+        frame_parts = _frame_parts(gem, slides, s.max_frames_per_request)
+        with ThreadPoolExecutor(max_workers=2) as pool:  # 요약과 '공지·시험·과제 찾기'를 동시에
+            fut_sum = pool.submit(_ask_with_sound, gem, audio, 0.0, frame_parts, prompt, s, out, log)
+            fut_ann = pool.submit(_find_announcements, gem, [_upload_sound(gem, audio), *frame_parts], 0.0, log)
+            return _with_announcements(fut_sum.result(), fut_ann.result())
 
     chunks = split_audio(audio, out / "audio_chunks", chunk_sec)
     step(0.3, f"강의 {fmt_time(duration)} → {len(chunks)}개 구간으로 나눠 동시에 분석 중...")
@@ -150,25 +157,70 @@ def _analyze_sound(gem: GeminiClient, audio: Path, slides: list[SlideFrame], ctx
             media_desc=prompts.MEDIA_DESC["compressed" if in_range else "audio"],
             pdf_summary=ctx["pdf_summary"])
         head = f"## 구간 {ch.index + 1} ({fmt_time(ch.start)}~{fmt_time(ch.end)})\n\n"
+        frame_parts = _frame_parts(gem, in_range, s.max_frames_per_request)
         try:
-            note = _ask_with_sound(gem, ch.path, ch.start,
-                                   _frame_parts(gem, in_range, s.max_frames_per_request), prompt, s, out, log)
+            note = _ask_with_sound(gem, ch.path, ch.start, frame_parts, prompt, s, out, log)
         except Exception as e:  # 한 구간이 실패해도 나머지로 정리본을 만든다
             log(f"  구간 {ch.index + 1}/{len(chunks)} 분석 실패: {e}")
-            return None, head + "(이 구간은 분석하지 못했어요)"
+            return None, head + "(이 구간은 분석하지 못했어요)", []
+        ann = _find_announcements(gem, [_upload_sound(gem, ch.path), *frame_parts], ch.start, log)
         log(f"  구간 {ch.index + 1}/{len(chunks)} 완료 ({fmt_time(ch.start)}~{fmt_time(ch.end)})")
-        return True, head + note
+        return True, head + note, ann
 
     with ThreadPoolExecutor(max_workers=max(1, s.parallel_requests)) as pool:
         results = list(pool.map(analyze, chunks))
-    if not any(ok for ok, _ in results):
+    if not any(ok for ok, _, _ in results):
         raise RuntimeError("모든 구간 분석에 실패했어요. 잠시 후 다시 시도해 주세요.")
-    notes = [n for _, n in results]
+    notes = [n for _, n, _ in results]
+    announcements = [line for _, _, ann in results for line in ann]
     for i, n in enumerate(notes):
         (out / f"note_{i:02d}.md").write_text(n, encoding="utf-8")
 
     step(0.9, "구간별 메모를 합쳐 최종 정리본 작성 중...")
-    return gem.generate([prompts.FINAL_PROMPT.format(notes="\n\n".join(notes), **ctx)])
+    final = gem.generate([prompts.FINAL_PROMPT.format(
+        notes="\n\n".join(notes), announcements="\n".join(announcements) or "(없음)", **ctx)])
+    return _with_announcements(final, announcements)
+
+
+def _upload_sound(gem: GeminiClient, audio: Path):
+    """같은 소리 파일을 여러 요청에서 쓰도록 한 번만 올린다(GeminiClient가 기억해 둔다)."""
+    return gem.upload(audio, mime_type=audio_mime(audio))
+
+
+TIME_RE = re.compile(r"^\s*[-*]\s*\[(\d{1,2}:\d{2}(?::\d{2})?)\]")
+
+
+def _seconds(stamp: str) -> int:
+    parts = [int(x) for x in stamp.split(":")]
+    return parts[0] * 3600 + parts[1] * 60 + parts[2] if len(parts) == 3 else parts[0] * 60 + parts[1]
+
+
+def _find_announcements(gem: GeminiClient, media: list, offset: float, log) -> list[str]:
+    """교수가 실제로 말한 시험·과제·공지·강조 발언만 찾는다. 실패해도 정리본은 만든다."""
+    try:
+        text = gem.generate([*media, prompts.ANNOUNCE_PROMPT.format(offset=fmt_time(offset))])
+    except Exception as e:
+        log(f"  공지·시험·과제 찾기 실패: {e}")
+        return []
+    lines = [ln.strip() for ln in text.splitlines() if TIME_RE.match(ln)]
+    log(f"  수업 중 공지·시험·과제 발언 {len(lines)}개 찾음")
+    return lines
+
+
+def _with_announcements(final: str, lines: list[str]) -> str:
+    """정리본 제목 바로 아래에 '수업 중 공지 · 시험 · 과제' 섹션을 넣는다(시간순, 중복 제거)."""
+    seen, items = set(), []
+    for ln in sorted(lines, key=lambda x: _seconds(TIME_RE.match(x).group(1))):
+        key = re.sub(r"\s+", "", ln)
+        if key not in seen:
+            seen.add(key)
+            items.append(ln)
+    body = "\n".join(items) if items else "- 강의 음성에서 시험·과제·공지 관련 발언을 찾지 못했어요."
+    section = f"## 📌 수업 중 공지 · 시험 · 과제\n> 교수님이 실제로 말한 내용만 모았어요. [시각]은 강의 영상 기준이에요.\n\n{body}\n"
+    m = re.search(r"^# .*$", final, flags=re.M)
+    if not m:
+        return section + "\n" + final
+    return final[:m.end()] + "\n\n" + section + final[m.end():]
 
 
 def _ask_with_sound(gem: GeminiClient, audio: Path, offset: float, frame_parts: list,
@@ -176,8 +228,7 @@ def _ask_with_sound(gem: GeminiClient, audio: Path, offset: float, frame_parts: 
     """소리 파일을 Gemini에 보내 정리한다. 실패하면(설정이 켜져 있을 때) Huggingface Whisper로
     받아쓴 텍스트를 대신 보낸다."""
     try:
-        f = gem.upload(audio, mime_type=audio_mime(audio))
-        return gem.generate([f, *frame_parts, prompt])
+        return gem.generate([_upload_sound(gem, audio), *frame_parts, prompt])
     except Exception as e:
         if not s.enable_transcript:
             raise

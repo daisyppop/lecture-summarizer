@@ -51,6 +51,9 @@ class GeminiClient:
         self.log = log
         self._last_request = 0.0
         self._lock = threading.Lock()  # 여러 구간을 동시에 보낼 때 요청 간격을 지키기 위해
+        self._upload_lock = threading.Lock()
+        self._file_locks: dict[str, threading.Lock] = {}
+        self._files: dict[str, object] = {}
         self._uploaded: list[str] = []
 
     def _throttle(self) -> None:
@@ -61,7 +64,17 @@ class GeminiClient:
             self._last_request = time.time()
 
     def upload(self, path: str | Path, mime_type: str | None = None):
-        """Files API로 업로드하고 처리(PROCESSING)가 끝날 때까지 기다린다."""
+        """Files API로 업로드하고 처리(PROCESSING)가 끝날 때까지 기다린다.
+        같은 파일은 한 번만 올리고 기억해 둔 것을 다시 쓴다(여러 요청이 동시에 불러도 안전)."""
+        key = str(Path(path).resolve())
+        with self._upload_lock:
+            lock = self._file_locks.setdefault(key, threading.Lock())
+        with lock:
+            if key not in self._files:
+                self._files[key] = self._upload_once(path, mime_type)
+            return self._files[key]
+
+    def _upload_once(self, path: str | Path, mime_type: str | None = None):
         self.log(f"  파일 업로드 중: {Path(path).name} ({Path(path).stat().st_size / 1048576:.1f}MB)")
         config = types.UploadFileConfig(mime_type=mime_type) if mime_type else None
         f = self.client.files.upload(file=str(ascii_copy(path)), config=config)
