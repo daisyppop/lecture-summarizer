@@ -12,8 +12,8 @@ KST = timezone(timedelta(hours=9))
 
 PER_USER_DAILY = int(os.getenv("PER_USER_DAILY_LIMIT", "3"))
 GLOBAL_DAILY = int(os.getenv("GLOBAL_DAILY_LIMIT", "30"))
-MAX_VIDEO_MINUTES = float(os.getenv("MAX_VIDEO_MINUTES", "60"))
-MAX_UPLOAD_MB = int(os.getenv("MAX_UPLOAD_MB", "500"))
+MAX_VIDEO_MINUTES = float(os.getenv("MAX_VIDEO_MINUTES", "300"))
+MAX_UPLOAD_MB = int(os.getenv("MAX_UPLOAD_MB", "1024"))  # 브라우저에서 못 줄인 원본을 올릴 때의 한도
 
 _lock = threading.Lock()
 _day = ""

@@ -54,3 +54,24 @@ def detect_slides(video_path: str | Path, out_dir: Path,
 
     cap.release()
     return slides
+
+
+def dedupe_frames(items: list[tuple[float, Path]], out_dir: Path,
+                  pixel_threshold: int = 30, change_ratio: float = 0.03,
+                  max_frames: int = 150) -> list[SlideFrame]:
+    """일정 간격으로 뽑은 화면 중 직전에 남긴 화면과 달라진 것만 남긴다(정지 화면·같은 슬라이드 제거)."""
+    kept: list[SlideFrame] = []
+    prev = None
+    for t, p in items:
+        img = cv2.imread(str(p))
+        if img is None:
+            continue
+        small = cv2.cvtColor(cv2.resize(img, (64, 36)), cv2.COLOR_BGR2GRAY)
+        if prev is None or (cv2.absdiff(small, prev) > pixel_threshold).mean() > change_ratio:
+            dst = out_dir / f"frame_{int(t):06d}.jpg"
+            Path(p).replace(dst)
+            kept.append(SlideFrame(t, dst))
+            prev = small
+    if len(kept) > max_frames:
+        kept = [kept[round(i * (len(kept) - 1) / (max_frames - 1))] for i in range(max_frames)]
+    return kept

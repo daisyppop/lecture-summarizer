@@ -13,8 +13,6 @@ services:
         value: "1"
       - key: ENABLE_TRANSCRIPT
         value: "0"
-      - key: SLIDE_DETECTION
-        value: fallback
       - key: GEMINI_API_KEY
         sync: false
       # 공개 사용 제한 (lecture_summarizer/limits.py)
@@ -23,6 +21,6 @@ services:
       - key: GLOBAL_DAILY_LIMIT
         value: "30"
       - key: MAX_VIDEO_MINUTES
-        value: "60"
+        value: "300"
       - key: MAX_UPLOAD_MB
-        value: "500"
+        value: "1024"

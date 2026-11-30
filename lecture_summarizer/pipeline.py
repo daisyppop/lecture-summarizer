@@ -1,8 +1,15 @@
 """[담당 A] 전체 처리 흐름.
 
-PDF 요약 → 화면 전환 감지 → 영상 분할 → 구간별 분석(영상→음성→받아쓰기 순으로 대체) → 최종 취합
+입력 종류별로 가장 빠른 길을 고른다.
+  - 짧고 작은 영상     → 영상을 그대로 Gemini에 보내 한 번에 정리 (화면+소리 모두 활용)
+  - 브라우저가 줄인 결과 → 소리(AAC) + 바뀐 화면 캡처 이미지로 정리
+  - 큰 원본 영상       → 서버에서 소리만 복사 추출(재인코딩 없음) + 키프레임만 디코딩해 화면 캡처
+                         → 위와 같은 '소리 + 화면' 방식으로 정리
+  - 긴 강의            → 소리를 구간으로 나눠(재인코딩 없음) 동시에 분석한 뒤 합침
+  - PDF만             → 강의자료만으로 정리
 """
 import shutil
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -11,17 +18,9 @@ from typing import Callable, Optional
 from . import prompts
 from .config import Settings, get_settings
 from .gemini import GeminiClient
-from .media import Chunk, extract_audio, fmt_time, get_duration, split_video
-from .slides import SlideFrame, detect_slides
-from .transcribe import transcribe
-
-# auto: 영상으로 먼저 시도하고, 실패하면 음성 → 받아쓰기 순으로 내려간다.
-MODE_ORDER = {
-    "auto": ["video", "audio", "transcript"],
-    "video": ["video"],
-    "audio": ["audio"],
-    "transcript": ["transcript"],
-}
+from .media import (audio_mime, extract_audio_fast, extract_keyframes, fmt_time,
+                    get_duration, split_audio)
+from .slides import SlideFrame
 
 ProgressFn = Callable[[float, str], None]
 
@@ -36,20 +35,22 @@ class Result:
 
 
 def run(video_path: Optional[str] = None, pdf_path: Optional[str] = None,
+        audio_path: Optional[str] = None,
+        frames: Optional[list[tuple[float, str]]] = None,
         mode: str = "auto", title: str = "강의 정리", request: str = "",
         api_key: Optional[str] = None,
         settings: Optional[Settings] = None,
         progress: Optional[ProgressFn] = None,
         on_log: Optional[Callable[[str], None]] = None) -> Result:
-    """request: 사용자의 추가 요청(예: '시험 대비 위주로'), api_key: 사용자 본인 키(없으면 .env 키)"""
-    if not video_path and not pdf_path:
-        raise ValueError("영상이나 PDF 중 하나는 있어야 합니다.")
-    if mode not in MODE_ORDER:
-        raise ValueError(f"mode는 {list(MODE_ORDER)} 중 하나여야 합니다.")
+    """
+    video_path: 원본 영상 / audio_path + frames: 브라우저가 줄인 소리와 [(초, 이미지경로)] 화면 캡처
+    mode: auto(기본) / video(짧은 영상을 통째로 보내기를 강제) / audio(항상 소리+화면 방식)
+    request: 사용자 추가 요청, api_key: 사용자 본인 키(없으면 .env 키)
+    """
+    if not (video_path or pdf_path or audio_path):
+        raise ValueError("영상, 소리, PDF 중 하나는 있어야 합니다.")
 
     s = settings or get_settings()
-    if mode == "transcript" and not s.enable_transcript:
-        raise ValueError("이 서버에서는 받아쓰기(Whisper) 방식을 사용할 수 없습니다.")
     if api_key:
         s.api_key = api_key.strip()
     out = Path(s.output_dir) / datetime.now().strftime("%Y%m%d_%H%M%S")
@@ -59,7 +60,7 @@ def run(video_path: Optional[str] = None, pdf_path: Optional[str] = None,
 
     def log(msg: str) -> None:
         logs.append(msg)
-        print(msg)
+        print(msg, flush=True)
         if on_log:
             on_log(msg)
 
@@ -69,120 +70,134 @@ def run(video_path: Optional[str] = None, pdf_path: Optional[str] = None,
             progress(frac, msg)
 
     gem = GeminiClient(s, log)
-    slides: list[SlideFrame] = []
-    notes: list[str] = []
+    slides: list[SlideFrame] = [SlideFrame(t, Path(p)) for t, p in sorted(frames or [])]
     pdf_summary = ""
+    ctx = dict(title=title, request=request.strip() or "(없음)")
 
     try:
-        # 1) PDF 요약
         if pdf_path:
             step(0.05, "PDF 분석 중...")
-            pdf_file = gem.upload(pdf_path)
-            pdf_summary = gem.generate([pdf_file, prompts.PDF_PROMPT])
+            pdf_summary = gem.generate([gem.upload(pdf_path), prompts.PDF_PROMPT])
             (out / "pdf_summary.md").write_text(pdf_summary, encoding="utf-8")
+        ctx["pdf_summary"] = pdf_summary or "(없음)"
 
-        if video_path:
-            # 2) 화면 전환 감지 (OpenCV) - fallback 설정이면 필요한 구간에서만 나중에 감지
-            if s.slide_detection == "always":
-                step(0.15, "화면 전환(슬라이드) 감지 중...")
-                slides.extend(detect_slides(video_path, out / "slides"))
+        final = None
+        if audio_path:
+            final = _analyze_sound(gem, Path(audio_path), slides, ctx, s, out, step, log)
+
+        elif video_path:
+            video = Path(video_path)
+            duration = get_duration(video)
+            size_mb = video.stat().st_size / 1048576
+            small = duration <= s.direct_max_minutes * 60 and size_mb <= s.direct_max_mb
+            if mode != "audio" and (small or mode == "video"):
+                step(0.2, f"영상({fmt_time(duration)}, {size_mb:.0f}MB)을 통째로 분석 중...")
+                try:
+                    f = gem.upload(video)
+                    final = gem.generate(
+                        [f, prompts.SINGLE_PROMPT.format(media_desc=prompts.MEDIA_DESC["video"], **ctx)],
+                        low_res_media=True)
+                except Exception as e:
+                    log(f"  영상 그대로 분석 실패({e}) → 소리+화면 방식으로 전환")
+            if final is None:
+                step(0.2, f"영상({fmt_time(duration)}, {size_mb:.0f}MB)에서 소리·화면 추출 중...")
+                audio = extract_audio_fast(video, out / "audio")
+                log(f"  소리 {audio.stat().st_size / 1048576:.1f}MB")
+                step_sec = min(20.0, max(3.0, duration / 400))
+                slides = extract_keyframes(video, out / "slides", step_sec)
                 log(f"  화면 캡처 {len(slides)}장")
+                final = _analyze_sound(gem, audio, slides, ctx, s, out, step, log)
 
-            # 3) 분할 여부 결정
-            duration = get_duration(video_path)
-            size_mb = Path(video_path).stat().st_size / 1024 / 1024
-            direct = (duration <= s.direct_max_minutes * 60
-                      and size_mb <= s.direct_max_mb and mode in ("auto", "video"))
-            chunk_sec = duration + 1 if direct else s.chunk_minutes * 60
-            step(0.25, f"영상 길이 {fmt_time(duration)}, {size_mb:.0f}MB → "
-                       f"{'통째로 분석' if direct else f'{s.chunk_minutes:g}분 단위로 분할'}")
-            chunks = split_video(video_path, out / "chunks", chunk_sec)
-
-            # 4) 구간별 분석
-            for ch in chunks:
-                frac = 0.3 + 0.55 * ch.index / len(chunks)
-                step(frac, f"구간 {ch.index + 1}/{len(chunks)} "
-                           f"({fmt_time(ch.start)}~{fmt_time(ch.end)}) 분석 중...")
-                used, note = _analyze_chunk(gem, ch, mode, pdf_summary, slides, s, out, log)
-                header = (f"## 구간 {ch.index + 1} ({fmt_time(ch.start)}~{fmt_time(ch.end)}, "
-                          f"{used} 방식)\n\n")
-                (out / f"note_{ch.index:02d}.md").write_text(header + note, encoding="utf-8")
-                notes.append(header + note)
-
-        # 5) 최종 취합
-        step(0.9, "최종 정리본 작성 중...")
-        final = gem.generate([prompts.FINAL_PROMPT.format(
-            title=title,
-            request=request.strip() or "(없음)",
-            pdf_summary=pdf_summary or "(없음)",
-            notes="\n\n".join(notes) or "(영상 없음 - 강의자료만으로 정리)",
-        )])
+        else:  # PDF만
+            step(0.6, "강의자료로 정리본 작성 중...")
+            final = gem.generate([prompts.FINAL_PROMPT.format(notes="(영상 없음 - 강의자료만으로 정리)", **ctx)])
     finally:
         gem.cleanup()
+
+    return _save(final, slides, out, logs, step)
+
+
+def _frame_parts(gem: GeminiClient, slides: list[SlideFrame], limit: int) -> list:
+    """화면 캡처를 '[mm:ss] 화면' 설명과 이미지 쌍으로 만든다. 너무 많으면 골고루 줄인다."""
+    if len(slides) > limit:
+        slides = [slides[round(i * (len(slides) - 1) / (limit - 1))] for i in range(limit)]
+    parts = []
+    for sl in slides:
+        parts += [f"[{fmt_time(sl.time)}] 화면", gem.image_part(sl.path)]
+    return parts
+
+
+def _analyze_sound(gem: GeminiClient, audio: Path, slides: list[SlideFrame], ctx: dict,
+                   s: Settings, out: Path, step, log) -> str:
+    """소리 + 화면 캡처로 정리. 길면 구간으로 나눠 동시에 분석한 뒤 합친다."""
+    duration = get_duration(audio)
+    kind = "compressed" if slides else "audio"
+    chunk_sec = s.chunk_minutes * 60
+
+    if duration <= chunk_sec * 1.25:  # 한 번에 정리 (요청 1번이라 가장 빠름)
+        step(0.4, f"강의 {fmt_time(duration)} 분량을 한 번에 정리 중... (화면 {len(slides)}장)")
+        prompt = prompts.SINGLE_PROMPT.format(media_desc=prompts.MEDIA_DESC[kind], **ctx)
+        return _ask_with_sound(gem, audio, 0.0, _frame_parts(gem, slides, s.max_frames_per_request),
+                               prompt, s, out, log)
+
+    chunks = split_audio(audio, out / "audio_chunks", chunk_sec)
+    step(0.3, f"강의 {fmt_time(duration)} → {len(chunks)}개 구간으로 나눠 동시에 분석 중...")
+
+    def analyze(ch) -> str:
+        in_range = [sl for sl in slides if ch.start <= sl.time < ch.end]
+        prompt = prompts.CHUNK_PROMPT.format(
+            start=fmt_time(ch.start), end=fmt_time(ch.end),
+            media_desc=prompts.MEDIA_DESC["compressed" if in_range else "audio"],
+            pdf_summary=ctx["pdf_summary"])
+        note = _ask_with_sound(gem, ch.path, ch.start,
+                               _frame_parts(gem, in_range, s.max_frames_per_request), prompt, s, out, log)
+        log(f"  구간 {ch.index + 1}/{len(chunks)} 완료 ({fmt_time(ch.start)}~{fmt_time(ch.end)})")
+        return f"## 구간 {ch.index + 1} ({fmt_time(ch.start)}~{fmt_time(ch.end)})\n\n{note}"
+
+    with ThreadPoolExecutor(max_workers=max(1, s.parallel_requests)) as pool:
+        notes = list(pool.map(analyze, chunks))
+    for i, n in enumerate(notes):
+        (out / f"note_{i:02d}.md").write_text(n, encoding="utf-8")
+
+    step(0.9, "구간별 메모를 합쳐 최종 정리본 작성 중...")
+    return gem.generate([prompts.FINAL_PROMPT.format(notes="\n\n".join(notes), **ctx)])
+
+
+def _ask_with_sound(gem: GeminiClient, audio: Path, offset: float, frame_parts: list,
+                    prompt: str, s: Settings, out: Path, log) -> str:
+    """소리 파일을 Gemini에 보내 정리한다. 실패하면(설정이 켜져 있을 때) Huggingface Whisper로
+    받아쓴 텍스트를 대신 보낸다."""
+    try:
+        f = gem.upload(audio, mime_type=audio_mime(audio))
+        return gem.generate([f, *frame_parts, prompt])
+    except Exception as e:
+        if not s.enable_transcript:
+            raise
+        log(f"  소리 분석 실패({e}) → Whisper 받아쓰기로 대신 분석")
+        from .media import extract_audio
+        from .transcribe import transcribe
+        wav = extract_audio(audio, out / "audio" / f"{audio.stem}_{int(offset)}.wav", wav=True)
+        text = transcribe(wav, s.whisper_model, offset=offset)
+        return gem.generate([*frame_parts, prompt + "\n\n[소리를 받아쓴 텍스트]\n" + text])
+
+
+def _save(final: str, slides: list[SlideFrame], out: Path, logs: list[str], step) -> Result:
+    slide_dir = out / "slides"
+    slide_dir.mkdir(exist_ok=True)
+    for sl in slides:  # 브라우저에서 올라온 캡처도 결과 폴더로 모은다
+        if sl.path.parent != slide_dir and sl.path.exists():
+            dst = slide_dir / sl.path.name
+            shutil.copy(sl.path, dst)
+            sl.path = dst
 
     appendix = ""
     if slides:
         appendix = "\n\n---\n## 부록: 감지된 화면\n\n" + "\n".join(
             f"- [{fmt_time(sl.time)}] ![{sl.path.name}](slides/{sl.path.name})" for sl in slides)
-
     summary_path = out / "summary.md"
     summary_path.write_text(final + appendix, encoding="utf-8")
-    shutil.rmtree(out / "chunks", ignore_errors=True)   # 잘린 영상은 용량만 차지하므로 삭제
-    shutil.rmtree(out / "audio", ignore_errors=True)
+    for d in ("audio", "audio_chunks"):  # 소리 파일은 용량만 차지하므로 삭제
+        shutil.rmtree(out / d, ignore_errors=True)
     zip_path = Path(shutil.make_archive(str(out), "zip", out))
     step(1.0, f"완료: {summary_path}")
-
     return Result(final, summary_path, zip_path, slides, logs)
-
-
-def _analyze_chunk(gem: GeminiClient, ch: Chunk, mode: str, pdf_summary: str,
-                   slides: list[SlideFrame], s: Settings, out: Path,
-                   log: Callable[[str], None]) -> tuple[str, str]:
-    """mode 순서대로 시도하고, 성공한 방식과 결과를 돌려준다."""
-    last_error: Exception | None = None
-    order = [m for m in MODE_ORDER[mode] if m != "transcript" or s.enable_transcript]
-    for m in order:
-        try:
-            return m, _analyze(gem, ch, m, pdf_summary, slides, s, out)
-        except Exception as e:  # 한도 초과, 업로드 실패 등 → 다음 방식으로
-            last_error = e
-            log(f"  {m} 방식 실패: {e}")
-    raise RuntimeError(f"구간 {ch.index + 1} 분석 실패: {last_error}")
-
-
-def _analyze(gem: GeminiClient, ch: Chunk, method: str, pdf_summary: str,
-             slides: list[SlideFrame], s: Settings, out: Path) -> str:
-    in_chunk = [sl for sl in slides if ch.start <= sl.time < ch.end]
-    if method != "video" and not in_chunk and s.slide_detection == "fallback":
-        # 음성만 보낼 때는 화면 정보를 살리기 위해 이 구간만 화면 전환을 감지한다.
-        in_chunk = detect_slides(ch.path, out / "slides", offset=ch.start)
-        slides.extend(in_chunk)
-    prompt = prompts.CHUNK_PROMPT.format(
-        start=fmt_time(ch.start), end=fmt_time(ch.end),
-        media_note=prompts.MEDIA_NOTES[method],
-        pdf_summary=pdf_summary or "(없음)",
-        slide_times=", ".join(fmt_time(sl.time) for sl in in_chunk) or "(없음)",
-    )
-
-    # 음성/받아쓰기 모드에서는 화면 캡처를 골고루 뽑아 함께 보낸다.
-    images = []
-    if method != "video" and in_chunk:
-        n = s.max_slides_per_chunk
-        picked = in_chunk if len(in_chunk) <= n else [
-            in_chunk[round(i * (len(in_chunk) - 1) / (n - 1))] for i in range(n)]
-        images = [gem.image_part(sl.path) for sl in picked]
-
-    if method == "video":
-        f = gem.upload(ch.path)
-        return gem.generate([f, prompt], low_res_media=True)
-
-    if method == "audio":
-        mp3 = extract_audio(ch.path, out / "audio" / f"chunk_{ch.index:02d}.mp3")
-        f = gem.upload(mp3)
-        return gem.generate([f, *images, prompt])
-
-    # transcript: Whisper로 받아쓴 텍스트만 보낸다.
-    wav = extract_audio(ch.path, out / "audio" / f"chunk_{ch.index:02d}.wav", wav=True)
-    text = transcribe(wav, s.whisper_model, offset=ch.start)
-    (out / f"transcript_{ch.index:02d}.txt").write_text(text, encoding="utf-8")
-    return gem.generate([*images, prompt + "\n\n[받아쓰기]\n" + text])

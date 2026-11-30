@@ -1,0 +1,277 @@
+/*
+ * [담당 B] 브라우저에서 영상을 줄여서 올리기.
+ *
+ * 큰 강의 영상(수 GB)을 그대로 서버·Gemini로 보내면 업로드도 오래 걸리고 한도에도 걸린다.
+ * 그래서 사용자 컴퓨터에서 먼저 줄인 뒤 결과만 올린다.
+ *   1) 소리: mp4 안의 AAC 오디오를 재인코딩 없이 그대로 꺼낸다(mp4box.js) → 원본의 2~5% 크기
+ *   2) 화면: 영상을 일정 간격으로 훑으며 화면이 바뀐 순간만 캡처한다(슬라이드 넘김 감지)
+ *   3) 짧고 작은 영상은 줄이지 않고 원본 그대로 보낸다(화면+소리를 Gemini가 직접 봄)
+ *   4) 줄이기에 실패하면(mp4가 아님 등) 용량 한도 안에서 원본을 올리고 서버가 처리한다
+ * 결과 파일과 meta.json 을 숨겨둔 Gradio 파일칸(#ls-payload)에 넣어 서버로 보낸다.
+ */
+(() => {
+  const CFG = Object.assign(
+    { directMaxMin: 10, directMaxMB: 150, maxFrames: 150, rawMaxMB: 1024 },
+    window.LS_CFG || {}
+  );
+  const VIDEO_RE = /\.(mp4|mov|m4v|mkv|webm|avi|wmv|flv|3gp)$/i;
+  const AUDIO_RE = /\.(mp3|m4a|aac|wav|ogg|flac|opus)$/i;
+  const SR = [96000, 88200, 64000, 48000, 44100, 32000, 24000, 22050, 16000, 12000, 11025, 8000, 7350];
+  let busy = false;
+
+  const $ = (id) => document.getElementById(id);
+  const status = (msg) => { const el = $("ls-status"); if (el) el.textContent = msg || ""; };
+  const setBusy = (b) => {
+    busy = b;
+    const btn = $("ls-pick");
+    if (btn) { btn.disabled = b; btn.classList.toggle("busy", b); }
+  };
+  const serverBusy = () => { const btn = $("ls-pick"); return btn && btn.dataset.state === "busy"; };
+  const mb = (n) => (n / 1048576).toFixed(n > 104857600 ? 0 : 1) + "MB";
+  const stem = (name) => name.replace(/\.[^.]+$/, "");
+  const once = (el, ev, ms) => new Promise((res, rej) => {
+    const t = setTimeout(() => { el.removeEventListener(ev, h); rej(new Error(ev + " timeout")); }, ms);
+    const h = () => { clearTimeout(t); el.removeEventListener(ev, h); res(); };
+    el.addEventListener(ev, h);
+  });
+
+  // ---------- 입력: 버튼 클릭, 파일 선택, 끌어다 놓기 ----------
+  document.addEventListener("click", (e) => {
+    const b = e.target.closest("#ls-pick");
+    if (!b || busy || serverBusy()) return;
+    const inp = $("ls-input");
+    inp.value = "";
+    inp.click();
+  });
+  document.addEventListener("change", (e) => {
+    if (e.target.id === "ls-input" && e.target.files.length) handle([...e.target.files]);
+  });
+  document.addEventListener("dragover", (e) => {
+    if (e.dataTransfer && [...e.dataTransfer.types].includes("Files")) {
+      e.preventDefault();
+      document.body.classList.add("ls-drag");
+    }
+  });
+  document.addEventListener("dragleave", (e) => {
+    if (!e.relatedTarget) document.body.classList.remove("ls-drag");
+  });
+  document.addEventListener("drop", (e) => {
+    if (!e.dataTransfer || !e.dataTransfer.files.length) return;
+    e.preventDefault();
+    document.body.classList.remove("ls-drag");
+    if (!busy && !serverBusy()) handle([...e.dataTransfer.files]);
+  });
+
+  // ---------- 메인 처리 ----------
+  async function handle(files) {
+    setBusy(true);
+    try {
+      const out = [];
+      const meta = { items: [] };
+      for (const f of files) {
+        if (/\.pdf$/i.test(f.name)) {
+          out.push(f);
+          meta.items.push({ kind: "pdf", name: f.name, size: f.size });
+          continue;
+        }
+        if (f.type.startsWith("audio/") || AUDIO_RE.test(f.name)) {
+          out.push(f);
+          meta.items.push({ kind: "audio", name: f.name, size: f.size });
+          continue;
+        }
+        if (!(f.type.startsWith("video/") || VIDEO_RE.test(f.name))) continue;
+
+        const dur = await getDuration(f).catch(() => 0);
+        if (dur && dur <= CFG.directMaxMin * 60 && f.size <= CFG.directMaxMB * 1048576) {
+          out.push(f); // 짧은 영상은 원본 그대로
+          meta.items.push({ kind: "video", name: f.name, size: f.size, duration: dur, mode: "direct" });
+          continue;
+        }
+
+        const prog = { a: 0, v: 0 };
+        const show = () => status(`영상 줄이는 중… 소리 ${Math.round(prog.a * 100)}% · 화면 ${Math.round(prog.v * 100)}%`);
+        show();
+        const [a, v] = await Promise.allSettled([
+          extractAAC(f, (p) => { prog.a = p; show(); }),
+          captureFrames(f, dur, (p) => { prog.v = p; show(); }),
+        ]);
+        const frames = v.status === "fulfilled" ? v.value : [];
+        if (a.status === "fulfilled" && a.value) {
+          out.push(a.value, ...frames);
+          meta.items.push({
+            kind: "compressed", name: f.name, size: f.size, duration: dur,
+            audio: a.value.name, audio_size: a.value.size, frames: frames.length,
+          });
+        } else if (f.size <= CFG.rawMaxMB * 1048576) {
+          console.warn("소리 추출 실패 → 원본 업로드", a.reason);
+          out.push(f);
+          meta.items.push({ kind: "video", name: f.name, size: f.size, duration: dur, mode: "raw" });
+        } else {
+          status(`이 영상은 브라우저에서 줄일 수 없고 ${CFG.rawMaxMB}MB를 넘어서 올릴 수 없어요. mp4로 바꿔서 다시 올려 주세요.`);
+          return;
+        }
+      }
+      if (!out.length) { status("강의 영상이나 PDF 파일을 올려 주세요."); return; }
+
+      out.push(new File([JSON.stringify(meta)], "meta.json", { type: "application/json" }));
+      const total = out.reduce((s, x) => s + x.size, 0);
+      status(`올리는 중… (${mb(total)})`);
+      const inp = document.querySelector("#ls-payload input[type=file]");
+      if (!inp) throw new Error("업로드 칸을 찾지 못했어요. 새로고침해 주세요.");
+      const dt = new DataTransfer();
+      out.forEach((x) => dt.items.add(x));
+      inp.files = dt.files;
+      inp.dispatchEvent(new Event("change", { bubbles: true }));
+    } catch (err) {
+      console.error(err);
+      status("처리 중 문제가 생겼어요: " + err.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function getDuration(f) {
+    const v = document.createElement("video");
+    v.preload = "metadata";
+    v.muted = true;
+    v.src = URL.createObjectURL(f);
+    try {
+      await once(v, "loadedmetadata", 15000);
+      return isFinite(v.duration) ? v.duration : 0;
+    } finally {
+      URL.revokeObjectURL(v.src);
+    }
+  }
+
+  // ---------- 소리: mp4 → AAC(ADTS), 재인코딩 없음 ----------
+  function adtsConfig(mp4, track) {
+    let aot = 2, sfi = -1, ch = 0;
+    try {
+      const entry = mp4.getTrackById(track.id).mdia.minf.stbl.stsd.entries[0];
+      const dec = entry.esds.esd.findDescriptor(4).findDescriptor(5).data;
+      aot = dec[0] >> 3;
+      sfi = ((dec[0] & 7) << 1) | (dec[1] >> 7);
+      ch = (dec[1] >> 3) & 15;
+    } catch (e) { /* 정보가 없으면 아래 기본값 사용 */ }
+    if (aot !== 1 && aot !== 2 && aot !== 3 && aot !== 4) aot = 2; // HE-AAC 등은 LC로 표기
+    if (sfi < 0 || sfi > 12) sfi = Math.max(0, SR.indexOf(track.audio ? track.audio.sample_rate : 44100));
+    if (!ch) ch = (track.audio && track.audio.channel_count) || 2;
+    return { aot, sfi, ch };
+  }
+
+  function adtsHeader(c, size) {
+    const len = size + 7;
+    return new Uint8Array([
+      0xff, 0xf1,
+      ((c.aot - 1) << 6) | (c.sfi << 2) | (c.ch >> 2),
+      ((c.ch & 3) << 6) | (len >> 11),
+      (len >> 3) & 0xff,
+      ((len & 7) << 5) | 0x1f,
+      0xfc,
+    ]);
+  }
+
+  function extractAAC(f, onProgress) {
+    return new Promise((resolve, reject) => {
+      if (!window.MP4Box) return reject(new Error("mp4box not loaded"));
+      const mp4 = window.MP4Box.createFile();
+      const parts = [];
+      let cfg = null, total = 0, got = 0, finished = false;
+
+      const finish = () => {
+        if (finished) return;
+        finished = true;
+        if (!got) return reject(new Error("no audio samples"));
+        resolve(new File(parts, stem(f.name) + ".aac", { type: "audio/aac" }));
+      };
+      mp4.onError = (m, msg) => { if (!finished) { finished = true; reject(new Error(msg || m)); } };
+      mp4.onReady = (info) => {
+        const t = (info.audioTracks || [])[0];
+        if (!t) { finished = true; return reject(new Error("no audio track")); }
+        if (!/^mp4a\.40/.test(t.codec)) { finished = true; return reject(new Error("not AAC: " + t.codec)); }
+        cfg = adtsConfig(mp4, t);
+        total = t.nb_samples;
+        mp4.setExtractionOptions(t.id, null, { nbSamples: 4000 });
+        mp4.start();
+      };
+      mp4.onSamples = (id, user, samples) => {
+        for (const s of samples) { parts.push(adtsHeader(cfg, s.size), s.data); }
+        got += samples.length;
+        mp4.releaseUsedSamples(id, got);
+        if (total) onProgress(Math.min(got / total, 1));
+        if (total && got >= total) finish();
+      };
+
+      (async () => {
+        const CH = 8 * 1024 * 1024;
+        let off = 0, guard = 0;
+        const maxIter = Math.ceil(f.size / CH) * 3 + 50;
+        while (!finished && off < f.size && guard++ < maxIter) {
+          const ab = await f.slice(off, off + CH).arrayBuffer();
+          const next = mp4.appendBuffer(window.MP4Box.MP4BoxBuffer.fromArrayBuffer(ab, off));
+          off = typeof next === "number" && next !== off ? next : off + ab.byteLength;
+          if (!total && !cfg) onProgress(Math.min(off / f.size, 0.99) * 0.1);
+        }
+        mp4.flush();
+        setTimeout(finish, 300);
+      })().catch((e) => { if (!finished) { finished = true; reject(e); } });
+    });
+  }
+
+  // ---------- 화면: 바뀐 장면만 캡처 ----------
+  async function captureFrames(f, dur, onProgress) {
+    const v = document.createElement("video");
+    v.preload = "auto";
+    v.muted = true;
+    v.src = URL.createObjectURL(f);
+    try {
+      await once(v, "loadedmetadata", 15000);
+      const d = isFinite(v.duration) ? v.duration : dur;
+      if (!d) return [];
+      const step = Math.min(20, Math.max(3, d / 400));
+      const sw = 64, sh = 36;
+      const small = document.createElement("canvas");
+      small.width = sw; small.height = sh;
+      const sctx = small.getContext("2d", { willReadFrequently: true });
+      const W = 960, H = Math.round(W * ((v.videoHeight || 9) / (v.videoWidth || 16)));
+      const big = document.createElement("canvas");
+      big.width = W; big.height = H;
+      const bctx = big.getContext("2d");
+
+      let prev = null;
+      const frames = [];
+      for (let t = Math.min(1, d / 2); t < d; t += step) {
+        v.currentTime = t;
+        try { await once(v, "seeked", 8000); } catch (e) { continue; }
+        sctx.drawImage(v, 0, 0, sw, sh);
+        const px = sctx.getImageData(0, 0, sw, sh).data;
+        const gray = new Float32Array(sw * sh);
+        for (let i = 0; i < gray.length; i++) gray[i] = px[i * 4] * 0.3 + px[i * 4 + 1] * 0.59 + px[i * 4 + 2] * 0.11;
+        let changed = !prev;
+        if (prev) {
+          let n = 0;
+          for (let i = 0; i < gray.length; i++) if (Math.abs(gray[i] - prev[i]) > 30) n++;
+          changed = n / gray.length > 0.03;
+        }
+        if (changed) {
+          bctx.drawImage(v, 0, 0, W, H);
+          const blob = await new Promise((r) => big.toBlob(r, "image/jpeg", 0.7));
+          if (blob) frames.push(new File([blob], `frame_${String(Math.round(t)).padStart(6, "0")}.jpg`, { type: "image/jpeg" }));
+          prev = gray;
+        }
+        onProgress(Math.min(t / d, 1));
+      }
+      onProgress(1);
+      if (frames.length > CFG.maxFrames) {  // 너무 많으면 골고루 줄인다
+        const keep = [];
+        for (let i = 0; i < CFG.maxFrames; i++) keep.push(frames[Math.round(i * (frames.length - 1) / (CFG.maxFrames - 1))]);
+        return keep;
+      }
+      return frames;
+    } finally {
+      URL.revokeObjectURL(v.src);
+    }
+  }
+
+  window.__LS = { extractAAC, captureFrames, getDuration };  // 테스트용
+})();

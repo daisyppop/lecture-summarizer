@@ -5,6 +5,7 @@
   1) 요청 사이에 최소 간격을 두고
   2) 429(한도 초과)/5xx 오류는 점점 길게 기다리며 재시도한다.
 """
+import threading
 import time
 from pathlib import Path
 from typing import Callable
@@ -30,18 +31,21 @@ class GeminiClient:
         self.s = settings
         self.log = log
         self._last_request = 0.0
+        self._lock = threading.Lock()  # 여러 구간을 동시에 보낼 때 요청 간격을 지키기 위해
         self._uploaded: list[str] = []
 
     def _throttle(self) -> None:
-        wait = self.s.request_interval - (time.time() - self._last_request)
-        if wait > 0:
-            time.sleep(wait)
-        self._last_request = time.time()
+        with self._lock:
+            wait = self.s.request_interval - (time.time() - self._last_request)
+            if wait > 0:
+                time.sleep(wait)
+            self._last_request = time.time()
 
-    def upload(self, path: str | Path):
+    def upload(self, path: str | Path, mime_type: str | None = None):
         """Files API로 업로드하고 처리(PROCESSING)가 끝날 때까지 기다린다."""
-        self.log(f"  파일 업로드 중: {Path(path).name}")
-        f = self.client.files.upload(file=str(path))
+        self.log(f"  파일 업로드 중: {Path(path).name} ({Path(path).stat().st_size / 1048576:.1f}MB)")
+        config = types.UploadFileConfig(mime_type=mime_type) if mime_type else None
+        f = self.client.files.upload(file=str(path), config=config)
         waited = 0
         while f.state and f.state.name == "PROCESSING":
             if waited >= 600:
