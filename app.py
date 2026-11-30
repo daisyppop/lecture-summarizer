@@ -12,6 +12,7 @@ import os
 import queue
 import re
 import threading
+from html import escape as html_escape
 from urllib.parse import quote
 from pathlib import Path
 
@@ -368,12 +369,15 @@ def build_app():
         if "gzip" in response.headers.get("content-encoding", ""):
             body = gzip.decompress(body)
         base = (os.getenv("RENDER_EXTERNAL_URL") or str(request.base_url)).rstrip("/")
-        meta = (f'<meta name="description" content="{SITE_DESC}" />'
+        # 공유한 주소 그대로를 대표 주소로 알린다(?s=2 처럼 바꿔 보내면 인스타가 새 주소로 보고 미리보기를 새로 가져감)
+        page_url = base + "/" + (("?" + html_escape(request.url.query, quote=True)) if request.url.query else "")
+        meta = (f'<title>{SITE_TITLE}</title>'
+                f'<meta name="description" content="{SITE_DESC}" />'
                 f'<meta property="og:type" content="website" />'
                 f'<meta property="og:site_name" content="{SITE_TITLE}" />'
                 f'<meta property="og:title" content="{SITE_TITLE}" />'
                 f'<meta property="og:description" content="{SITE_DESC}" />'
-                f'<meta property="og:url" content="{base}/" />'
+                f'<meta property="og:url" content="{page_url}" />'
                 f'<meta property="og:image" content="{base}/og.png" />'
                 f'<meta property="og:image:width" content="1200" /><meta property="og:image:height" content="630" />'
                 f'<meta property="og:image:alt" content="{SITE_TITLE} — 교수님이 짚어준 시험·과제·공지" />'
