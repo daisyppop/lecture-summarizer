@@ -79,6 +79,63 @@
     inputs().forEach((x) => { x.value = ""; autosize(x); });
     return t;
   }
+  // ---------- 화면 캡처 사본(IndexedDB): 서버 파일이 사라지면 이것으로 보여준다 ----------
+  const shots = (() => {
+    const KEEP = 3;  // 최근 3번 올린 강의의 화면만 보관
+    let dbp = null;
+    const db = () => dbp || (dbp = new Promise((res, rej) => {
+      const r = indexedDB.open("ls-shots", 1);
+      r.onupgradeneeded = () => r.result.createObjectStore("frames");
+      r.onsuccess = () => res(r.result);
+      r.onerror = () => rej(r.error);
+    }));
+    const tx = async (mode, fn) => {
+      const d = await db();
+      return new Promise((res, rej) => {
+        const t = d.transaction("frames", mode);
+        const out = fn(t.objectStore("frames"));
+        t.oncomplete = () => res(out && out.result);
+        t.onerror = () => rej(t.error);
+      });
+    };
+    return {
+      async save(batch, files) {
+        if (!files.length || !window.indexedDB) return;
+        try {
+          await tx("readwrite", (st) => { files.forEach((f) => st.put(f, f.name)); });
+          const list = JSON.parse(localStorage.getItem("ls_shot_batches") || "[]").filter((b) => b !== batch);
+          list.push(batch);
+          const drop = list.splice(0, Math.max(0, list.length - KEEP));
+          localStorage.setItem("ls_shot_batches", JSON.stringify(list));
+          if (drop.length) {
+            await tx("readwrite", (st) => {
+              const r = st.openCursor();
+              r.onsuccess = () => {
+                const c = r.result;
+                if (!c) return;
+                if (drop.some((b) => String(c.key).endsWith(`_${b}.jpg`))) c.delete();
+                c.continue();
+              };
+            });
+          }
+        } catch (e) { /* 저장 공간이 없으면 건너뜀 */ }
+      },
+      async get(name) {
+        try { return await tx("readonly", (st) => st.get(name)); } catch (e) { return null; }
+      },
+    };
+  })();
+  // 대화창 이미지가 깨지면(서버가 다시 시작돼 파일이 지워짐) 브라우저 사본으로 바꾸고, 없으면 숨긴다
+  document.addEventListener("error", async (e) => {
+    const img = e.target;
+    if (!img || img.tagName !== "IMG" || !img.closest || !img.closest("#chat") || img.dataset.lsTried) return;
+    img.dataset.lsTried = "1";
+    const name = decodeURIComponent((img.getAttribute("src") || "").split("?")[0].split("/").pop() || "");
+    const blob = /^frame_\d+_\w+\.jpg$/.test(name) ? await shots.get(name) : null;
+    if (blob) img.src = URL.createObjectURL(blob);
+    else img.style.display = "none";
+  }, true);
+
   // 정리한 강의 데이터를 브라우저에 저장해 둔다(서버가 다시 시작돼도 대화를 이어 가기 위해)
   const LEC_KEY = "ls_lectures";
   let lastLec = "";
@@ -271,6 +328,14 @@
 
       const total = out.reduce((s, x) => s + x.size, 0);
       status(`올리는 중… 0% · 0MB / ${mb(total)}`);
+      // 화면 캡처 이름에 이번 올리기 표시를 붙이고, 브라우저에도 저장해 둔다(서버가 다시 시작돼 지워져도 보여주기 위해)
+      const batch = Math.random().toString(36).slice(2, 8);
+      for (let i = 0; i < out.length; i++) {
+        if (/^frame_\d+\.jpg$/.test(out[i].name)) {
+          out[i] = new File([out[i]], out[i].name.replace(/\.jpg$/, `_${batch}.jpg`), { type: "image/jpeg" });
+        }
+      }
+      shots.save(batch, out.filter((x) => /^frame_\d+_\w+\.jpg$/.test(x.name)));
       const paths = await uploadWithProgress(out, (done, all) => {
         const pct = Math.floor((done / all) * 100);
         status(`올리는 중… ${pct}% · ${mb(done)} / ${mb(all)}`);

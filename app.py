@@ -80,7 +80,7 @@ CSS = (STATIC / "style.css").read_text(encoding="utf-8")
 
 
 AUDIO_EXT = {".aac", ".mp3", ".m4a", ".wav", ".ogg", ".flac", ".opus"}
-FRAME_RE = re.compile(r"^frame_(\d+)\.jpg$")
+FRAME_RE = re.compile(r"^frame_(\d+)(?:_[a-z0-9]+)?\.jpg$")  # 뒤의 _abc123 은 브라우저가 붙인 올리기 묶음 표시
 def _hms(sec: float) -> str:
     sec = int(sec)
     h, m = sec // 3600, sec % 3600 // 60
@@ -172,7 +172,7 @@ def _shots_for(answer_md: str, lectures: list, limit: int = 2) -> str:
         parts = [int(x) for x in stamp.split(":")]
         sec = parts[0] * 3600 + parts[1] * 60 + parts[2] if len(parts) == 3 else parts[0] * 60 + parts[1]
         hit = frame_at(frames, sec)
-        if hit and hit[1] not in seen and Path(hit[1]).exists():
+        if hit and hit[1] not in seen:  # 서버에서 지워졌어도 브라우저 사본으로 보여줄 수 있어서 넣는다
             seen.add(hit[1])
             shots.append(f"![{stamp} 화면]({_file_url(hit[1])})")
         if len(shots) >= limit:
