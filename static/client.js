@@ -223,8 +223,8 @@
           });
         } else if (f.size <= CFG.rawMaxMB * 1048576) {
           console.warn("소리 추출 실패 → 원본 업로드", a.reason);
-          out.push(f);
-          meta.items.push({ kind: "video", name: f.name, size: f.size, duration: dur, mode: "raw",
+          out.push(f, ...frames);  // 브라우저가 찍어 둔 화면도 함께 보내 서버가 다시 추출하지 않게
+          meta.items.push({ kind: "video", name: f.name, size: f.size, duration: dur, mode: "raw", frames: frames.length,
                             reason: String(a.reason || (a.value ? "" : "empty")).slice(0, 200) });
         } else {
           clearChips();

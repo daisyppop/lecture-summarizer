@@ -109,11 +109,14 @@ def run(video_path: Optional[str] = None, pdf_path: Optional[str] = None,
                 if not segments:
                     step(0.15, f"영상({fmt_time(duration)}, {size_mb:.0f}MB)에서 소리 추출 중...")
                     audio = extract_audio_fast(video, out / "audio")
-                    log(f"  소리 {audio.stat().st_size / 1048576:.1f}MB · 화면 캡처는 받아쓰기와 동시에 진행")
+                    log(f"  소리 {audio.stat().st_size / 1048576:.1f}MB")
                     # 화면 추출(약한 서버에서 몇 분 걸림)을 기다리지 않고 소리 분석을 바로 시작한다
-                    frames_future = bg_pool.submit(_keyframes_logged, video, out / "slides",
-                                                   min(20.0, max(3.0, duration / 400)), log)
-                    segments = _sound_segments(gem, audio, [], s, out, step)
+                    if slides:  # 브라우저가 이미 화면을 찍어 보냈으면 서버에서 다시 뽑지 않는다
+                        log(f"  브라우저가 찍은 화면 {len(slides)}장 사용")
+                    else:
+                        frames_future = bg_pool.submit(_keyframes_logged, video, out / "slides",
+                                                       min(20.0, max(3.0, duration / 400)), log)
+                    segments = _sound_segments(gem, audio, slides, s, out, step)
 
             groq_notes = ""
             if segments:
