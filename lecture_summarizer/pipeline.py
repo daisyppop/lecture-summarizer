@@ -487,6 +487,14 @@ CATEGORIES = [("시험", "📝 시험 · 문제 출제"), ("과제", "✏️ 과
               ("집중", "👀 집중해서 볼 곳"), ("공지", "📢 공지")]
 
 
+def _clip(text: str, n: int) -> str:
+    text = re.sub(r"\s+", " ", text).strip()
+    if len(text) <= n:
+        return text
+    cut = text[:n].rstrip()
+    return cut + ("…」" if text.startswith("「") and not cut.endswith("」") else "…")
+
+
 def frame_at(frames: list, sec: float, before: float = 240, after: float = 8):
     """sec 시각에 화면에 떠 있던 캡처(그 직전에 바뀐 화면)를 고른다."""
     best = None
@@ -505,7 +513,9 @@ def _with_keypoints(final: str, lines: list[str], slides: Optional[list] = None)
     for ln in sorted(lines, key=lambda x: _seconds(KEY_RE.match(x).group(1))):
         stamp, cat, rest = KEY_RE.match(ln).groups()
         cells = [c.strip() for c in rest.split("|")] + ["", "", "", ""]
-        point, quote, screen, todo = cells[:4]
+        point, quote, screen, todo = (c.replace("`", "") for c in cells[:4])  # 코드 표시(`)는 보기 흉해서 뺀다
+        quote = _clip(quote, 150)
+        screen = _clip(screen, 130)
         key = re.sub(r"\W", "", point)
         if not point or key in seen:
             continue

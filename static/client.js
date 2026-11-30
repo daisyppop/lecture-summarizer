@@ -62,7 +62,7 @@
   // 생기지 않도록, 최대 높이(200px)를 넘을 때만 스크롤을 켠다.
   const autosize = (t) => {
     t.style.height = "auto";
-    const h = t.scrollHeight + 2;
+    const h = t.scrollHeight;  // 스크롤은 overflow:hidden 으로 막으므로 여유를 더하지 않는다(높이가 흔들리지 않게)
     t.style.height = Math.min(h, 200) + "px";
     t.style.overflowY = h > 200 ? "auto" : "hidden";
   };

@@ -28,7 +28,7 @@ footer, #ls-job, #ls-lec { display: none !important; }
 
 /* ---------- 대화 영역 ---------- */
 #chat { background: transparent !important; border: none !important; box-shadow: none !important; }
-#chat .bubble-wrap { background: transparent !important; padding: 0 !important; scrollbar-width: thin; }
+#chat .bubble-wrap { background: transparent !important; padding: 0 !important; }
 #chat .message-wrap { max-width: 760px !important; margin: 0 auto !important; padding: 32px 20px 28px !important; gap: 22px !important; }
 #chat .icon-button-wrapper, #chat .message-buttons { display: none !important; }
 
@@ -97,7 +97,7 @@ footer, #ls-job, #ls-lec { display: none !important; }
 .ls-composer .ls-input { display: block; width: 100%; border: none !important; outline: none !important; resize: none;
   background: transparent !important; box-shadow: none !important; padding: 4px 2px !important; margin: 0;
   font: inherit; font-size: 15.5px; line-height: 1.6; color: var(--ls-ink); min-height: 28px; max-height: 200px;
-  overflow-y: hidden; scrollbar-width: thin; scrollbar-color: rgba(60,55,45,.22) transparent; }
+  overflow-y: hidden; }
 .ls-composer .ls-input::-webkit-scrollbar { width: 6px; }
 .ls-composer .ls-input::-webkit-scrollbar-thumb { background: rgba(60,55,45,.22); border-radius: 6px; }
 .ls-composer .ls-input::-webkit-scrollbar-button { display: none; height: 0; }
@@ -190,11 +190,22 @@ body.ls-drag::after { content: "여기에 놓으면 바로 정리를 시작해�
 #chat .bot .prose img { display: block; max-width: min(360px, 100%); height: auto; margin: 8px 0 4px; cursor: zoom-in;
   border-radius: 10px; border: 1px solid var(--ls-line); }
 
-/* 대화 영역 스크롤바: 평소엔 숨기고 마우스를 올렸을 때만 보인다(보내기 할 때 깜빡임 방지).
-   자리는 미리 잡아 둬서 나타나도 글이 밀리지 않는다. */
+/* 스크롤바: 크롬·엣지는 얇은 둥근 막대만(화살표 없음). scrollbar-width/color 를 쓰면 크롬이
+   윈도우 구버전(화살표 달린) 스크롤바로 바꿔 그리므로 파이어폭스에만 쓴다. */
 :root { --ls-thumb: rgba(60,55,45,.24); }
 .dark { --ls-thumb: rgba(255,255,255,.2); }
-#chat .bubble-wrap { scrollbar-gutter: stable; scrollbar-width: thin; scrollbar-color: transparent transparent; }
-#chat .bubble-wrap:hover { scrollbar-color: var(--ls-thumb) transparent; }
-#chat .bubble-wrap::-webkit-scrollbar-thumb { background: transparent; border-radius: 8px; }
-#chat .bubble-wrap:hover::-webkit-scrollbar-thumb { background: var(--ls-thumb); }
+#chat .bubble-wrap::-webkit-scrollbar, .ls-composer .ls-input::-webkit-scrollbar { width: 8px; height: 8px; background: transparent; }
+#chat .bubble-wrap::-webkit-scrollbar-button, .ls-composer .ls-input::-webkit-scrollbar-button { display: none; width: 0; height: 0; }
+#chat .bubble-wrap::-webkit-scrollbar-track, .ls-composer .ls-input::-webkit-scrollbar-track { background: transparent; }
+#chat .bubble-wrap::-webkit-scrollbar-thumb, .ls-composer .ls-input::-webkit-scrollbar-thumb {
+  background: transparent; border-radius: 8px; }
+#chat .bubble-wrap:hover::-webkit-scrollbar-thumb, .ls-composer .ls-input:hover::-webkit-scrollbar-thumb { background: var(--ls-thumb); }
+@supports not selector(::-webkit-scrollbar) {
+  #chat .bubble-wrap, .ls-composer .ls-input { scrollbar-width: thin; scrollbar-color: transparent transparent; }
+  #chat .bubble-wrap:hover { scrollbar-color: var(--ls-thumb) transparent; }
+}
+/* 아래 입력창: 처리 중 표시는 버튼 줄 안(안내 문구 자리)에 띄워 입력창 높이가 바뀌지 않게 한다
+   → 대화 영역 크기가 흔들리지 않아 스크롤바가 생겼다 사라지지 않는다 */
+#ls-dock .ls-composer .ls-status { position: absolute; left: 66px; right: 64px; bottom: 21px; margin: 0;
+  background: var(--ls-card); font-size: 13.5px; }
+#ls-dock .ls-composer:has(.ls-status:not(:empty)) .ls-types { visibility: hidden; }

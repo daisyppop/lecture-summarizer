@@ -196,7 +196,8 @@ def chat(question: str, history: list, lectures: list, request: gr.Request):
         for piece in answer(question, history[:-2], lectures):
             reply["content"] += piece
             yield history, keep, keep
-        reply["content"] = _bold(reply["content"]) + _shots_for(reply["content"], lectures)
+        text = re.sub(r"\n?\s*!\[[^\]]*\]\([^)]*\)", "", reply["content"])  # AI가 직접 쓴 이미지 주소는 지운다
+        reply["content"] = _bold(text) + _shots_for(text, lectures)
     except Exception as e:
         reply["content"] = (reply["content"] + "\n\n" if reply["content"] else "") + f"⚠️ {e}"
     yield history, ready, keep

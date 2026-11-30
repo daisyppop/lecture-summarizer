@@ -9,12 +9,15 @@ from .gemini import GeminiClient
 MAX_CONTEXT_CHARS = 400_000  # 강의 여러 개를 올려도 요청이 너무 커지지 않게 (약 50시간 분량 기록)
 
 
+IMG_MD = re.compile(r"\n?\s*!\[[^\]]*\]\([^)]*\)")
+
+
 def build_context(lectures: list[dict]) -> str:
     """세션에서 분석한 강의들(최근 것 우선)을 하나의 근거 자료로 합친다."""
     parts, size = [], 0
     for lec in reversed(lectures):
         block = (f"## 강의: {lec['title']}\n\n"
-                 f"### 정리본 (맨 위 '교수님이 짚어준 것' 포함)\n{lec['summary']}\n\n"
+                 f"### 정리본 (맨 위 '교수님이 짚어준 것' 포함)\n{IMG_MD.sub('', lec['summary'])}\n\n"
                  f"### 시간순 수업 기록 (🖥 화면에 있던 글·수식·코드·그림을 옮긴 것 + 🗣 교수 발언)\n{lec.get('notes') or '(영상 없음)'}\n\n"
                  f"### 강의자료 페이지별 원문\n{lec.get('pdf_pages') or '(없음)'}\n\n"
                  f"### 강의자료 요약\n{lec.get('pdf_summary') or '(없음)'}\n")
@@ -101,7 +104,7 @@ def focused_context(question: str, lectures: list[dict], budget: int = 3800) -> 
             if sum(w in lines[i] for w in words):
                 keep.update({i - 1, i, i + 1})
         picked = [lines[i] for i in sorted(keep) if 0 <= i < len(lines)]
-    summary = re.sub(r"\n## 부록.*", "", lec["summary"], flags=re.S)
+    summary = IMG_MD.sub("", re.sub(r"\n## 부록.*", "", lec["summary"], flags=re.S))
     parts = [f"## 강의: {lec['title']}", "### 정리본", summary[:1800]]
     if page_text:
         parts += ["### 강의자료 해당 페이지", page_text]

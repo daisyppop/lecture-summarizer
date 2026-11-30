@@ -131,17 +131,35 @@
       if (pid === audioPid) {
         audioParts.push(body);
         audioLen += body.length;
-      } else if (pid === videoPid && t !== null) {
-        if (firstPts === null) firstPts = t;
-        lastPts = Math.max(lastPts, t);
-        // 지금까지 읽은 양으로 전체 길이를 어림해서 캡처 간격(3~20초)을 정한다
-        const est = (t - firstPts) / Math.max(readFrac, 0.01);
-        const step = Math.min(20, Math.max(3, est / 400));
-        if (!decoderFailed && t - lastShot >= step && hasIDR(body)) {
-          lastShot = t;
-          await shoot(body, t - firstPts);
+      } else if (pid === videoPid) {
+        // 녹화 장비에 따라 한 화면이 여러 PES(슬라이스)로 나뉘어 온다. 시각(PTS)이 같거나 없는 조각은
+        // 이어 붙여 한 장면을 다 모은 뒤 디코딩한다(일부만 디코딩하면 아래쪽이 검게 나온다).
+        if (t !== null && au && t !== au.t) await flushAU();
+        if (!au) {
+          if (t === null) return;
+          au = { t, parts: [], len: 0 };
         }
+        au.parts.push(body.slice());
+        au.len += body.length;
       }
+    }
+
+    let au = null;
+    async function flushAU() {
+      const cur = au;
+      au = null;
+      if (!cur) return;
+      const t = cur.t;
+      if (firstPts === null) firstPts = t;
+      lastPts = Math.max(lastPts, t);
+      // 지금까지 읽은 양으로 전체 길이를 어림해서 캡처 간격(3~20초)을 정한다
+      const est = (t - firstPts) / Math.max(readFrac, 0.01);
+      const step = Math.min(20, Math.max(3, est / 400));
+      if (decoderFailed || t - lastShot < step) return;
+      const data = concat(cur.parts, cur.len);
+      if (!hasIDR(data)) return;
+      lastShot = t;
+      await shoot(data, t - firstPts);
     }
 
     function parseSection(payload, pusi) {
@@ -199,6 +217,7 @@
       onProgress(readFrac);
     }
     await finishPES(audioPid);
+    if (videoPid >= 0) { await finishPES(videoPid); await flushAU(); }
     if (decoder) { try { decoder.close(); } catch (e) { /* 이미 닫힘 */ } }
     if (audioPid < 0 || !audioLen) throw new Error("TS: 소리 트랙을 찾지 못함");
     const isMp3 = audioType !== 0x0f;
