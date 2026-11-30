@@ -15,7 +15,7 @@ def build_context(lectures: list[dict]) -> str:
     for lec in reversed(lectures):
         block = (f"## 강의: {lec['title']}\n\n"
                  f"### 정리본 (맨 위 '교수님이 짚어준 것' 포함)\n{lec['summary']}\n\n"
-                 f"### 시간순 수업 기록 (화면 + 교수 발언)\n{lec.get('notes') or '(영상 없음)'}\n\n"
+                 f"### 시간순 수업 기록 (🖥 화면에 있던 글·수식·코드·그림을 옮긴 것 + 🗣 교수 발언)\n{lec.get('notes') or '(영상 없음)'}\n\n"
                  f"### 강의자료 페이지별 원문\n{lec.get('pdf_pages') or '(없음)'}\n\n"
                  f"### 강의자료 요약\n{lec.get('pdf_summary') or '(없음)'}\n")
         if size + len(block) > MAX_CONTEXT_CHARS and parts:
@@ -36,7 +36,10 @@ def answer(question: str, history: list[dict], lectures: list[dict]) -> Iterator
             who = "학생" if m["role"] == "user" else "조교"
             convo.append(f"{who}: {m['content'][:4000]}")
     prompt = ("[이전 대화]\n" + "\n".join(convo) + "\n\n" if convo else "") + f"[질문]\n{question}"
-    system = prompts.CHAT_SYSTEM.format(context=build_context(lectures))
+    context = build_context(lectures) if lectures else (
+        "(아직 올린 강의가 없다. 강의 내용을 묻는 질문이면 영상이나 PDF를 먼저 올려 달라고 짧게 안내하고, "
+        "그 밖의 질문에는 평소처럼 답해라.)")
+    system = prompts.CHAT_SYSTEM.format(context=context)
     started = False
     try:
         for piece in gem.stream([prompt], system=system):
@@ -48,7 +51,7 @@ def answer(question: str, history: list[dict], lectures: list[dict]) -> Iterator
             raise
         print(f"Gemini 대화 실패({e}) → Groq로 답함", flush=True)
     # Groq은 한 번에 받을 수 있는 글이 짧아서, 질문과 관련된 부분만 골라 보낸다
-    system = prompts.CHAT_SYSTEM.format(context=focused_context(question, lectures))
+    system = prompts.CHAT_SYSTEM.format(context=focused_context(question, lectures) if lectures else context)
     convo_short = "\n".join(convo[-4:])[-1200:]
     msg = ("[이전 대화]\n" + convo_short + "\n\n" if convo_short else "") + f"[질문]\n{question}"
     yield from groq.GroqClient(log=lambda m: print(m, flush=True)).stream(

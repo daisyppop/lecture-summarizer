@@ -41,6 +41,7 @@ class Result:
     notes: str = ""            # 시간순 수업 기록: 화면 + 교수 발언 (대화할 때 근거)
     pdf_summary: str = ""
     pdf_pages: str = ""        # 강의자료 페이지별 원문 (대화할 때 근거)
+    frames: list = field(default_factory=list)  # [(초, 화면 이미지 경로)] 대화 답변에 그때 화면을 붙일 때
 
 
 def run(video_path: Optional[str] = None, pdf_path: Optional[str] = None,
@@ -158,13 +159,14 @@ def run(video_path: Optional[str] = None, pdf_path: Optional[str] = None,
         gem.cleanup()
 
     if segments:
-        final = _with_keypoints(final, keypoints)
+        final = _with_keypoints(final, keypoints, slides)
     if record:
         (out / "수업기록.md").write_text(f"# {title} - 수업 기록\n\n{record}", encoding="utf-8")
     if pdf_summary:
         (out / "pdf_summary.md").write_text(pdf_summary, encoding="utf-8")
     res = _save(final, slides, out, logs, step)
     res.notes, res.pdf_summary = record, pdf_summary
+    res.frames = [(sl.time, str(sl.path.resolve())) for sl in res.slides]
     res.pdf_pages = "\n\n".join(f"### p.{i}\n{t}" for i, t in enumerate(pdf_pages, 1) if t.strip())
     return res
 
@@ -397,8 +399,19 @@ CATEGORIES = [("시험", "📝 시험 · 문제 출제"), ("과제", "✏️ 과
               ("집중", "👀 집중해서 볼 곳"), ("공지", "📢 공지")]
 
 
-def _with_keypoints(final: str, lines: list[str]) -> str:
-    """정리본 제목 바로 아래에 '교수님이 짚어준 것'을 종류별로 넣는다(시간순, 중복 제거)."""
+def frame_at(frames: list, sec: float, before: float = 240, after: float = 8):
+    """sec 시각에 화면에 떠 있던 캡처(그 직전에 바뀐 화면)를 고른다."""
+    best = None
+    for t, path in frames:
+        if t <= sec + after and sec - t <= before and (best is None or t > best[0]):
+            best = (t, path)
+    return best
+
+
+def _with_keypoints(final: str, lines: list[str], slides: Optional[list] = None) -> str:
+    """정리본 제목 바로 아래에 '교수님이 짚어준 것'을 종류별로 넣는다(시간순, 중복 제거).
+    화면 캡처가 있으면 그 시각의 화면을 작게 붙인다(경로는 결과 폴더 기준 slides/...)."""
+    frames = [(sl.time, sl.path.name) for sl in (slides or [])]
     groups: dict[str, list[str]] = {c: [] for c, _ in CATEGORIES}
     seen: set[str] = set()
     for ln in sorted(lines, key=lambda x: _seconds(KEY_RE.match(x).group(1))):
@@ -416,6 +429,9 @@ def _with_keypoints(final: str, lines: list[str]) -> str:
             item.append(f"  - 🖥 그때 화면: {screen}")
         if todo and todo not in "-–":
             item.append(f"  - 👉 {todo}")
+        shot = frame_at(frames, _seconds(stamp))
+        if shot:
+            item.append(f"\n  ![{stamp} 화면](slides/{shot[1]})")
         groups["집중" if cat == "강조" else cat].append("\n".join(item))
 
     parts = ["## 🎯 교수님이 짚어준 것",

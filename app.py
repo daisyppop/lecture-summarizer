@@ -12,6 +12,7 @@ import os
 import queue
 import re
 import threading
+from urllib.parse import quote
 from pathlib import Path
 
 import gradio as gr
@@ -113,26 +114,74 @@ def _describe(meta: dict, paths: list[str]) -> list[str]:
 
 
 def handle(job: str, history: list, lectures: list, request: gr.Request):
-    """client.js 가 보낸 일을 처리한다: 파일 정리({'paths': ...}) 또는 질문({'chat': ...})."""
+    """client.js 가 보낸 일을 처리한다: 파일 정리({'paths': ...}) 또는 질문({'chat': ...}).
+    정리한 강의 데이터는 브라우저에도 저장해서(ls-lec), 서버가 다시 시작돼도 대화를 이어 간다."""
     try:
         data = json.loads(job or "{}")
     except json.JSONDecodeError:
         return
     if data.get("chat"):
-        yield from chat(str(data["chat"])[:4000], history, lectures, request)
+        if not lectures:  # 서버가 다시 시작돼 기억이 지워졌으면 브라우저에 저장된 것을 쓴다
+            lectures = _restore(data.get("lectures"))
+        gen = chat(str(data["chat"])[:4000], history, lectures, request)
     elif data.get("paths"):
-        yield from process(data, history, lectures, request)
+        gen = process(data, history, lectures, request)
+    else:
+        return
+    for hist, dock, lecs in gen:
+        saved = json.dumps(lecs, ensure_ascii=False) if isinstance(lecs, list) else gr.skip()
+        yield hist, dock, lecs, saved
+
+
+OUT_ROOT = Path(get_settings().output_dir).resolve()
+
+
+def _restore(raw) -> list:
+    """브라우저가 보내 준 강의 데이터를 검사해서 쓸 수 있는 것만 받는다."""
+    out = []
+    for lec in (raw if isinstance(raw, list) else [])[-3:]:
+        if not isinstance(lec, dict) or not isinstance(lec.get("summary"), str):
+            continue
+        item = {k: str(lec.get(k) or "")[:400_000] for k in ("title", "summary", "notes", "pdf_summary", "pdf_pages")}
+        frames = []
+        for fr in (lec.get("frames") or [])[:2000]:
+            try:
+                t, path = float(fr[0]), Path(str(fr[1])).resolve()
+            except (TypeError, ValueError, IndexError):
+                continue
+            if OUT_ROOT in path.parents:  # 결과 폴더 안의 화면만
+                frames.append((t, str(path)))
+        item["frames"] = frames
+        out.append(item)
+    return out
+
+
+def _file_url(path: str) -> str:
+    return "/gradio_api/file=" + quote(path)
+
+
+def _shots_for(answer_md: str, lectures: list, limit: int = 2) -> str:
+    """답에 나온 [mm:ss] 시각의 실제 화면 캡처를 작게 붙인다(서버에 남아 있을 때만)."""
+    from lecture_summarizer.pipeline import frame_at
+    frames = (lectures[-1].get("frames") if lectures else None) or []
+    shots, seen = [], set()
+    for stamp in re.findall(r"\[(\d{1,2}:\d{2}(?::\d{2})?)\]", answer_md):
+        parts = [int(x) for x in stamp.split(":")]
+        sec = parts[0] * 3600 + parts[1] * 60 + parts[2] if len(parts) == 3 else parts[0] * 60 + parts[1]
+        hit = frame_at(frames, sec)
+        if hit and hit[1] not in seen and Path(hit[1]).exists():
+            seen.add(hit[1])
+            shots.append(f"![{stamp} 화면]({_file_url(hit[1])})")
+        if len(shots) >= limit:
+            break
+    return ("\n\n" + "\n".join(shots)) if shots else ""
 
 
 def chat(question: str, history: list, lectures: list, request: gr.Request):
     """분석한 강의 자료를 근거로 답한다(글자가 흘러나오듯 표시)."""
     history = history + [{"role": "user", "content": question}]
     busy, ready, keep = gr.HTML(dock_html(True, "답을 쓰고 있어요…")), gr.HTML(dock_html(False)), gr.skip()
-    if not lectures:
-        history.append({"role": "assistant", "content":
-                        "먼저 강의 영상이나 PDF를 올려 주세요. 정리한 내용을 바탕으로 답해 드릴게요."})
-        yield history, ready, keep
-        return
+    keep_lecs = lectures if lectures else keep  # 브라우저에서 되살린 강의는 서버 기억에도 다시 넣는다
     blocked = limits.try_chat(limits.client_id(request))
     if blocked:
         history.append({"role": "assistant", "content": blocked})
@@ -140,12 +189,12 @@ def chat(question: str, history: list, lectures: list, request: gr.Request):
         return
     reply = {"role": "assistant", "content": ""}
     history.append(reply)
-    yield history, busy, keep
+    yield history, busy, keep_lecs
     try:
         for piece in answer(question, history[:-2], lectures):
             reply["content"] += piece
             yield history, keep, keep
-        reply["content"] = _bold(reply["content"])
+        reply["content"] = _bold(reply["content"]) + _shots_for(reply["content"], lectures)
     except Exception as e:
         reply["content"] = (reply["content"] + "\n\n" if reply["content"] else "") + f"⚠️ {e}"
     yield history, ready, keep
@@ -248,12 +297,14 @@ def process(data: dict, history: list, lectures: list, request: gr.Request):
     else:
         res = box["res"]
         status["metadata"] = {"title": "정리 완료", "status": "done"}
-        history.append({"role": "assistant", "content": _bold(res.summary_md)})
+        shown = res.summary_md.replace("](slides/", "](" + _file_url(str(res.summary_path.parent.resolve() / "slides")) + "/")
+        history.append({"role": "assistant", "content": _bold(shown)})
         history.append({"role": "assistant", "content": {"path": str(res.zip_path)}})
         history.append({"role": "assistant", "content":
                         "강의 전체를 받아 적어 두었어요. 무엇이든 물어보세요. 예) 10분~15분 사이에 무슨 말 했어? · p.7은 무슨 내용이야? · 시험 범위 다시 알려줘"})
         lectures = lectures + [{"title": title, "summary": res.summary_md, "notes": res.notes,
-                                "pdf_summary": res.pdf_summary, "pdf_pages": res.pdf_pages}]
+                                "pdf_summary": res.pdf_summary, "pdf_pages": res.pdf_pages,
+                                "frames": res.frames}]
     yield history, ready, lectures
 
 
@@ -275,8 +326,9 @@ with gr.Blocks(title="강의 정리 도우미", fill_height=True) as demo:
     pick = gr.HTML(dock_html(False), elem_id="ls-dock")
     job = gr.Textbox(elem_id="ls-job", show_label=False, container=False, lines=1)  # client.js 가 채움(숨김)
 
+    lec_box = gr.Textbox(elem_id="ls-lec", show_label=False, container=False, lines=1)  # 브라우저 저장용(숨김)
     lectures = gr.State([])  # 이 사용자가 분석한 강의들(대화 근거)
-    job.change(handle, [job, chatbot, lectures], [chatbot, pick, lectures])  # 매번 고유한 값이 들어옴
+    job.change(handle, [job, chatbot, lectures], [chatbot, pick, lectures, lec_box])  # 매번 고유한 값이 들어옴
 
 
 if __name__ == "__main__":

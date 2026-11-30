@@ -79,12 +79,23 @@
     inputs().forEach((x) => { x.value = ""; autosize(x); });
     return t;
   }
+  // 정리한 강의 데이터를 브라우저에 저장해 둔다(서버가 다시 시작돼도 대화를 이어 가기 위해)
+  const LEC_KEY = "ls_lectures";
+  let lastLec = "";
+  setInterval(() => {
+    const box = document.querySelector("#ls-lec textarea, #ls-lec input");
+    if (!box || !box.value || box.value === lastLec) return;
+    lastLec = box.value;
+    try { localStorage.setItem(LEC_KEY, box.value); } catch (e) { /* 저장 공간이 부족하면 건너뜀 */ }
+  }, 1000);
+  const savedLectures = () => { try { return JSON.parse(localStorage.getItem(LEC_KEY) || "[]"); } catch (e) { return []; } };
+
   function sendChat() {
     if (busy || serverBusy()) return;
     const text = draft.trim();
     if (!text) { const t = visibleInput(); if (t) t.focus(); return; }
     takeText();
-    sendJob({ chat: text });
+    sendJob({ chat: text, lectures: savedLectures() });
   }
   const openPicker = () => {
     if (busy || serverBusy()) return;
