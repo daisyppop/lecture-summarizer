@@ -21,10 +21,10 @@ from datetime import datetime
 from pathlib import Path
 from typing import Callable, Optional
 
-from . import prompts
+from . import groq, prompts
 from .config import Settings, get_settings
-from .gemini import GeminiClient
-from .media import (audio_mime, extract_audio_fast, extract_keyframes, fmt_time,
+from .gemini import GeminiClient, QuotaExhausted
+from .media import (audio_mime, extract_audio_fast, extract_keyframes, fmt_time, speech_file,
                     get_duration, split_audio)
 from .slides import SlideFrame
 
@@ -99,7 +99,7 @@ def run(video_path: Optional[str] = None, pdf_path: Optional[str] = None,
                 duration = get_duration(video)
                 size_mb = video.stat().st_size / 1048576
                 small = duration <= s.direct_max_minutes * 60 and size_mb <= s.direct_max_mb
-                if mode != "audio" and (small or mode == "video"):
+                if mode != "audio" and (small or mode == "video") and not groq.enabled():
                     step(0.15, f"영상({fmt_time(duration)}, {size_mb:.0f}MB)을 그대로 분석 중...")
                     try:
                         segments = [Segment(0, 0.0, duration, "video", file=gem.upload(video))]
@@ -113,22 +113,39 @@ def run(video_path: Optional[str] = None, pdf_path: Optional[str] = None,
                     log(f"  화면 캡처 {len(slides)}장")
                     segments = _sound_segments(gem, audio, slides, s, out, step)
 
+            groq_notes = ""
             if segments:
-                record, keypoints = _analyze_segments(gem, segments, page_index, s, out, step, log)
+                record, keypoints, need_groq = _analyze_segments(gem, segments, page_index, s, out, step, log)
+                if need_groq:  # Gemini 사용량이 바닥나서 교수님 언급을 못 찾은 경우
+                    step(0.85, "Gemini 사용량이 부족해 Groq로 교수님 언급을 찾는 중...")
+                    groq_notes, keypoints = _groq_map(record, log)
             pdf_summary = fut_pdf.result() if fut_pdf else ""
 
         step(0.9, "수업 기록을 바탕으로 정리본 작성 중...")
+        args = dict(title=title, request=request.strip() or "(없음)", pdf_summary=pdf_summary or "(없음)",
+                    keypoints="\n".join(keypoints) or "(없음)")
         try:
             final = gem.generate([prompts.FINAL_PROMPT.format(
-                title=title, request=request.strip() or "(없음)",
-                pdf_summary=pdf_summary or "(없음)",
-                keypoints="\n".join(keypoints) or "(없음)",
-                record=record[:MAX_RECORD_CHARS] or "(영상 없음 - 강의자료만으로 정리)")])
+                record=record[:MAX_RECORD_CHARS] or "(영상 없음 - 강의자료만으로 정리)", **args)])
         except Exception as e:  # 정리본이 실패해도 교수님이 짚어준 것과 기록은 살린다
-            if not record:
-                raise
-            log(f"  정리본 작성 실패({e}) → 수업 기록만 제공")
-            final = f"# {title}\n\n정리본을 만들지 못했어요. 아래에 묻고 싶은 것을 물어보면 수업 기록에서 찾아 답해 드려요.\n"
+            final = None
+            if groq.enabled() and (record or pdf_pages):
+                log(f"  Gemini 정리 실패({e}) → Groq로 정리")
+                try:
+                    if record and not groq_notes:
+                        groq_notes, _ = _groq_map(record, log)
+                    source = groq_notes or "\n".join(f"p.{i}: {t}" for i, t in enumerate(pdf_pages, 1) if t.strip())
+                    args["pdf_summary"] = args["pdf_summary"][:800]
+                    args["keypoints"] = args["keypoints"][:1200]
+                    final = groq.GroqClient(log).complete([{"role": "user", "content": prompts.FINAL_PROMPT.format(
+                        record=source[:3000], **args)}])
+                except Exception as e2:
+                    log(f"  Groq 정리 실패: {e2}")
+            if final is None:
+                if not record:
+                    raise
+                log(f"  정리본 작성 실패({e}) → 수업 기록만 제공")
+                final = f"# {title}\n\n정리본을 만들지 못했어요. 아래에 묻고 싶은 것을 물어보면 수업 기록에서 찾아 답해 드려요.\n"
     finally:
         gem.cleanup()
 
@@ -202,13 +219,22 @@ def _sound_segments(gem: GeminiClient, audio: Path, slides: list[SlideFrame], s:
 
 
 def _analyze_segments(gem: GeminiClient, segs: list[Segment], pages: str, s: Settings,
-                      out: Path, step, log) -> tuple[str, list[str]]:
+                      out: Path, step, log) -> tuple[str, list[str], bool]:
     """구간마다 수업 기록과 교수님이 짚어준 것을 동시에 요청한다."""
     done = [0]
 
     def work(seg: Segment):
         label = f"구간 {seg.index + 1}/{len(segs)} ({fmt_time(seg.start)}~{fmt_time(seg.end)})"
         frame_parts = _frame_parts(gem, seg.frames, s.max_frames_per_request, seg.start)
+        if groq.enabled() and seg.sound:
+            try:
+                rec, keys = _groq_segment(gem, seg, frame_parts, pages, out, log)
+                done[0] += 1
+                n = "?" if keys is None else len(keys)
+                step(0.2 + 0.65 * done[0] / len(segs), f"  {label} 완료 · 교수님 언급 {n}개")
+                return rec, keys
+            except Exception as e:
+                log(f"  {label} Groq 받아쓰기 실패({e}) → Gemini가 직접 듣기")
         try:
             media = [seg.file or _upload_sound(gem, seg.sound), *frame_parts]
         except Exception as e:
@@ -229,8 +255,55 @@ def _analyze_segments(gem: GeminiClient, segs: list[Segment], pages: str, s: Set
     with ThreadPoolExecutor(max_workers=max(1, s.parallel_requests)) as pool:
         results = list(pool.map(work, segs))
     if not any(r.strip() and "분석하지 못했어요" not in r for r, _ in results):
-        raise RuntimeError("강의를 분석하지 못했어요. 잠시 후 다시 시도해 주세요.")
-    return "\n".join(r for r, _ in results).strip(), [k for _, ks in results for k in ks]
+        raise RuntimeError("강의를 분석하지 못했어요. Gemini 사용량이 바닥났다면 잠시 후 다시 시도해 주세요.")
+    need_groq = any(k is None for _, k in results)
+    return ("\n".join(r for r, _ in results).strip(),
+            [k for _, ks in results for k in (ks or [])], need_groq)
+
+
+def _groq_segment(gem: GeminiClient, seg: Segment, frame_parts: list, pages: str, out: Path, log):
+    """Groq Whisper로 받아 적고, Gemini는 화면 설명과 교수님 언급 찾기(글만)만 한다.
+    교수님 언급을 Gemini로 못 찾으면 None을 돌려 나중에 Groq로 찾게 한다."""
+    speech = speech_file(seg.sound, out / "speech" / f"s{seg.index:02d}.ogg")
+    lines = groq.to_lines(groq.GroqClient(log).transcribe(speech), seg.start, fmt_time)
+    if frame_parts:
+        try:
+            text = gem.generate([*frame_parts, prompts.SCREEN_PROMPT.format(pages=pages)])
+            for ln in _shift(text, seg.start).splitlines():
+                m = STAMP_RE.match(ln.strip())
+                if m and "🖥" in ln:
+                    lines.append((_seconds(m.group(1)) - 0.5, ln.strip()))
+        except Exception as e:
+            log(f"  화면 설명 건너뜀: {e}")
+    record = "\n".join(t for _, t in sorted(lines, key=lambda x: x[0]))
+    if not record:
+        return f"[{fmt_time(seg.start)}] (말소리가 없는 구간)", []
+    try:
+        text = gem.generate([prompts.KEYPOINT_TEXT_PROMPT.format(record=record)])
+        keys = [ln.strip() for ln in text.splitlines() if KEY_RE.match(ln)]
+    except Exception as e:
+        log(f"  Gemini로 교수님 언급 찾기 실패({e}) → 나중에 Groq로")
+        keys = None
+    return record, keys
+
+
+def _groq_map(record: str, log) -> tuple[str, list[str]]:
+    """기록을 Groq 한도에 맞게 조각내서 조각마다 메모와 교수님 언급을 뽑는다."""
+    client = groq.GroqClient(log)
+    notes, keys = [], []
+    parts = groq.split_text(record)
+    for i, part in enumerate(parts):
+        log(f"  Groq 정리 {i + 1}/{len(parts)}")
+        try:
+            text = client.complete([{"role": "user", "content": prompts.GROQ_PART_PROMPT.format(
+                part=f"{i + 1}/{len(parts)}", record=part)}])
+        except Exception as e:
+            log(f"  Groq 정리 {i + 1} 실패: {e}")
+            continue
+        head, _, tail = text.partition("### 교수님 언급")
+        notes.append(head.replace("### 메모", "").strip())
+        keys += [ln.strip() for ln in tail.splitlines() if KEY_RE.match(ln)]
+    return "\n".join(notes), keys
 
 
 def _record(gem: GeminiClient, media: list, seg: Segment, prompt: str, low: bool,
@@ -344,7 +417,7 @@ def _save(final: str, slides: list[SlideFrame], out: Path, logs: list[str], step
             f"- [{fmt_time(sl.time)}] ![{sl.path.name}](slides/{sl.path.name})" for sl in slides)
     summary_path = out / "summary.md"
     summary_path.write_text(final + appendix, encoding="utf-8")
-    for d in ("audio", "audio_chunks"):  # 소리 파일은 용량만 차지하므로 삭제
+    for d in ("audio", "audio_chunks", "speech"):  # 소리 파일은 용량만 차지하므로 삭제
         shutil.rmtree(out / d, ignore_errors=True)
     zip_path = Path(shutil.make_archive(str(out), "zip", out))
     step(1.0, f"완료: {summary_path}")

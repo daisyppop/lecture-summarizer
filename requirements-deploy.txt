@@ -7,3 +7,4 @@ numpy
 imageio-ffmpeg
 gradio>=6.0
 pypdf
+httpx

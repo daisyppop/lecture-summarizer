@@ -15,6 +15,8 @@ services:
         value: "0"
       - key: GEMINI_API_KEY
         sync: false
+      - key: GROQ_API_KEY   # 선택: 음성 받아쓰기 + Gemini 사용량 소진 시 대신 사용
+        sync: false
       # 공개 사용 제한 (lecture_summarizer/limits.py)
       - key: PER_USER_DAILY_LIMIT
         value: "3"

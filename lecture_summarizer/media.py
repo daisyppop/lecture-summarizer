@@ -96,6 +96,15 @@ def extract_audio(video: str | Path, out_path: Path, wav: bool = False) -> Path:
     return out_path
 
 
+def speech_file(src: str | Path, out_path: Path) -> Path:
+    """받아쓰기 전용으로 아주 작게 줄인다: 16kHz 모노 Opus 24kbps (15분 ≈ 2.7MB, Groq 25MB 한도 안)."""
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    fmt = ["-f", "aac"] if Path(src).suffix.lower() == ".aac" else []
+    _run(["-y", *fmt, "-i", str(src), "-vn", "-ac", "1", "-ar", "16000", "-c:a", "libopus", "-b:a", "24k",
+          "-application", "voip", str(out_path)])
+    return out_path
+
+
 def fmt_time(sec: float) -> str:
     sec = int(sec)
     h, m, s = sec // 3600, sec % 3600 // 60, sec % 60

@@ -17,7 +17,7 @@ Render 무료 플랜은 메모리가 512MB라서 배포판은 아래처럼 동�
 1. https://render.com → **GitHub로 가입/로그인**
 2. 대시보드 → **New** → **Blueprint**
 3. `lecture-summarizer` 저장소 선택 → `render.yaml`을 읽어 서비스 설정이 자동으로 채워짐
-4. 환경변수 `GEMINI_API_KEY`에 Gemini API 키 입력
+4. 환경변수 `GEMINI_API_KEY`에 Gemini API 키 입력 (선택: `GROQ_API_KEY`에 Groq 키를 넣으면 음성 받아쓰기를 Groq가 맡고, Gemini 사용량이 바닥나면 Groq가 대신 정리·대화)
 5. **Apply** → 빌드가 끝나면 `https://lecture-summarizer-xxxx.onrender.com` 주소가 생깁니다.
 
 ## 공개 사용 제한

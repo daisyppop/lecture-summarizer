@@ -22,6 +22,7 @@
   - 화면: 영상을 훑으며 **화면이 바뀐 순간만 캡처** (정지 화면·같은 슬라이드 구간은 버림)
   - 예) 2시간·1.3GB 영상 → 소리 112MB + 캡처 150장(3.5MB), 브라우저 처리 약 36초
 - **짧은 영상은 그대로**: 10분·150MB 이하는 원본을 Gemini에 보내 화면과 소리를 직접 분석
+- **Groq 함께 쓰기(선택)**: `GROQ_API_KEY`를 넣으면 음성은 Groq Whisper가 받아 적고 Gemini는 화면·정리만 맡아 사용량을 아낌. Gemini 하루 한도가 바닥나면 정리·대화도 Groq가 대신함
 - **브라우저가 못 줄이는 영상(mp4가 아님 등)**: 원본을 받아 서버에서 소리만 복사 추출(재인코딩 없음)하고, 키프레임만 디코딩해 바뀐 화면을 OpenCV로 골라냄
 - **긴 강의는 나눠서 동시에**: 40분 단위로 소리를 잘라(재인코딩 없음) 최대 3개 구간을 동시에 분석한 뒤 합침
 - **PDF 연결**: 강의자료를 먼저 요약해 두고 정리본에 'p.N' 페이지로 연결
@@ -47,6 +48,8 @@
 | 패키지 | 용도 |
 |---|---|
 | [google-genai](https://pypi.org/project/google-genai/) | Gemini API (영상·음성·PDF 분석, 최종 취합) |
+| [Groq API](https://console.groq.com/docs) (httpx로 호출) | Whisper 음성 받아쓰기, Gemini 사용량 소진 시 정리·대화 대체 |
+| [pypdf](https://pypi.org/project/pypdf/) | 강의자료 PDF 페이지별 원문 추출 (대화 근거) |
 | [opencv-python-headless](https://pypi.org/project/opencv-python-headless/) | 바뀐 화면만 골라내기(중복 화면 제거) |
 | [mp4box.js](https://github.com/gpac/mp4box.js) (`static/`에 포함) | 브라우저에서 mp4의 소리를 재인코딩 없이 추출 |
 | [transformers](https://huggingface.co/docs/transformers) + [torch](https://pytorch.org/) | Whisper 음성 인식 (Gemini가 소리를 못 받을 때 대체, 로컬 실행용) |
@@ -131,7 +134,8 @@ lecture-summarizer/
 │   ├── media.py              # ffmpeg: 소리 복사 추출, 키프레임 추출, 구간 분할
 │   ├── slides.py             # OpenCV: 바뀐 화면만 남기기
 │   ├── transcribe.py         # Huggingface Whisper 받아쓰기
-│   ├── gemini.py             # Gemini 호출, 재시도, 파일 업로드
+│   ├── gemini.py             # Gemini 호출, 재시도, 파일 업로드, 하루 한도 감지
+│   ├── groq.py               # Groq Whisper 받아쓰기·글 정리·대화 (Gemini 대체)
 │   ├── prompts.py            # 프롬프트
 │   ├── chat.py               # 정리한 강의 자료를 근거로 질문에 답하기
 │   └── pipeline.py           # 전체 처리 흐름

@@ -20,6 +20,24 @@ from .config import Settings
 
 RETRYABLE = {429, 500, 502, 503, 504}
 
+# 하루 사용량을 다 쓴 모델은 한동안 건너뛴다 (서버 전체 공유). {모델: 다시 써볼 시각}
+_EXHAUSTED: dict[str, float] = {}
+EXHAUSTED_FOR = 3600
+
+
+class QuotaExhausted(RuntimeError):
+    """Gemini 사용량(하루 한도)을 모두 써서 지금은 쓸 수 없음 → Groq로 대신한다."""
+
+
+def _is_daily_quota(e: Exception) -> bool:
+    msg = str(e)
+    return "PerDay" in msg or "per day" in msg.lower() or "daily" in msg.lower()
+
+
+def available_models(models: list[str]) -> list[str]:
+    now = time.time()
+    return [m for m in models if _EXHAUSTED.get(m, 0) < now]
+
 
 def ascii_copy(path: str | Path) -> Path:
     """Gemini 업로드는 파일 이름을 요청 헤더에 넣는데, 헤더는 영문만 허용한다.
@@ -104,7 +122,10 @@ class GeminiClient:
         delay = 15
         last_error: Exception | None = None
         for attempt in range(1, self.s.max_retries + 1):
-            for model in self.models:
+            models = available_models(self.models)
+            if not models:
+                raise QuotaExhausted("Gemini 오늘 사용량을 모두 썼어요.")
+            for model in models:
                 self._throttle()
                 self.log(f"  Gemini 응답 기다리는 중 ({model})")
                 try:
@@ -112,6 +133,11 @@ class GeminiClient:
                         model=model, contents=contents, config=config)
                     return resp.text or ""
                 except errors.APIError as e:
+                    if e.code == 429 and _is_daily_quota(e):
+                        _EXHAUSTED[model] = time.time() + EXHAUSTED_FOR
+                        self.log(f"  {model} 오늘 사용량 소진 → 건너뜀")
+                        last_error = e
+                        continue
                     if e.code not in RETRYABLE and e.code != 404:
                         raise
                     self.log(f"  {model} 사용 불가({e.code}) → 다른 모델로 시도")
@@ -121,6 +147,8 @@ class GeminiClient:
                         raise
                     self.log(f"  {model} 응답 시간 초과 → 다른 모델로 시도")
                     last_error = e
+            if not available_models(self.models):
+                raise QuotaExhausted(f"Gemini 오늘 사용량을 모두 썼어요. ({last_error})")
             if attempt < self.s.max_retries:
                 self.log(f"  모든 모델이 바빠요 → {delay}초 후 다시 시도 ({attempt}/{self.s.max_retries})")
                 time.sleep(delay)
@@ -131,7 +159,10 @@ class GeminiClient:
         """답을 조금씩 받아서 흘려보낸다(대화용). 모델이 바쁘면 다음 모델로 넘어간다."""
         config = types.GenerateContentConfig(system_instruction=system) if system else None
         last_error: Exception | None = None
-        for model in self.models:
+        models = available_models(self.models)
+        if not models:
+            raise QuotaExhausted("Gemini 오늘 사용량을 모두 썼어요.")
+        for model in models:
             self._throttle()
             started = False
             try:
@@ -144,8 +175,12 @@ class GeminiClient:
             except Exception as e:
                 if started:  # 이미 답을 보내기 시작했으면 그대로 끝낸다
                     raise
+                if isinstance(e, errors.APIError) and e.code == 429 and _is_daily_quota(e):
+                    _EXHAUSTED[model] = time.time() + EXHAUSTED_FOR
                 last_error = e
                 self.log(f"  {model} 대화 실패 → 다른 모델로 시도 ({e})")
+        if not available_models(self.models):
+            raise QuotaExhausted(f"Gemini 오늘 사용량을 모두 썼어요. ({last_error})")
         raise RuntimeError(f"지금 답을 만들 수 없어요. 잠시 후 다시 물어봐 주세요. ({last_error})")
 
     def cleanup(self) -> None:
