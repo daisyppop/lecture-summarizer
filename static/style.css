@@ -17,6 +17,10 @@
 }
 
 body, gradio-app, .gradio-container { background: var(--ls-bg) !important; }
+/* 화면 전체는 고정하고 대화 영역만 스크롤한다. 입력창 높이가 잠깐 바뀔 때(보내기, 처리 중 표시)
+   페이지 오른쪽에 스크롤바가 생겼다 사라지는 깜빡임을 막는다. */
+html, body { height: 100%; overflow: hidden !important; overscroll-behavior: none; }
+gradio-app, .gradio-container { height: 100dvh !important; max-height: 100dvh !important; overflow: hidden !important; }
 .gradio-container { width: 100% !important; max-width: 100% !important; margin: 0 !important;
   padding: 0 !important; font-family: var(--ls-sans) !important; color: var(--ls-ink); }
 footer, #ls-job { display: none !important; }
@@ -92,7 +96,12 @@ footer, #ls-job { display: none !important; }
 .ls-composer:focus-visible { outline: 2px solid #b9b2a3; outline-offset: 2px; }
 .ls-composer .ls-input { display: block; width: 100%; border: none !important; outline: none !important; resize: none;
   background: transparent !important; box-shadow: none !important; padding: 4px 2px !important; margin: 0;
-  font: inherit; font-size: 15.5px; line-height: 1.6; color: var(--ls-ink); min-height: 28px; max-height: 200px; }
+  font: inherit; font-size: 15.5px; line-height: 1.6; color: var(--ls-ink); min-height: 28px; max-height: 200px;
+  overflow-y: hidden; scrollbar-width: thin; scrollbar-color: rgba(60,55,45,.22) transparent; }
+.ls-composer .ls-input::-webkit-scrollbar { width: 6px; }
+.ls-composer .ls-input::-webkit-scrollbar-thumb { background: rgba(60,55,45,.22); border-radius: 6px; }
+.ls-composer .ls-input::-webkit-scrollbar-button { display: none; height: 0; }
+#chat .bubble-wrap::-webkit-scrollbar-button { display: none; height: 0; }
 .ls-composer .ls-input::placeholder { color: var(--ls-sub); opacity: 1; }
 .ls-chips-slot:empty { display: none; }
 .ls-composer .ls-hint { font-size: 15.5px; line-height: 1.6; color: var(--ls-sub); padding: 4px 2px; min-height: 28px; }
@@ -176,3 +185,8 @@ body.ls-drag::after { content: "여기에 놓으면 바로 정리를 시작해�
 #chat .message-row.user-row { width: 100% !important; max-width: 100% !important; justify-content: flex-end !important; }
 #chat .user-row .flex-wrap { width: 100% !important; justify-content: flex-end !important; }
 #chat .user { width: auto !important; max-width: min(560px, 85%) !important; }
+
+/* 교수님이 짚어준 것 */
+#chat .message h3 { font-size: 15.5px; margin: 18px 0 6px; }
+#chat .message li > ul { margin-top: 2px; }
+#chat .message li > ul > li { list-style: none; margin-left: -6px; }

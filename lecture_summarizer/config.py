@@ -29,7 +29,7 @@ def get_settings() -> Settings:
         api_key=os.getenv("GEMINI_API_KEY", ""),
         model=os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite,gemini-3.8-flash"),
         request_timeout=float(os.getenv("GEMINI_TIMEOUT_SEC", "240")),
-        chunk_minutes=float(os.getenv("CHUNK_MINUTES", "40")),
+        chunk_minutes=float(os.getenv("CHUNK_MINUTES", "15")),
         direct_max_minutes=float(os.getenv("DIRECT_MAX_MINUTES", "10")),
         direct_max_mb=float(os.getenv("DIRECT_MAX_MB", "150")),
         request_interval=float(os.getenv("REQUEST_INTERVAL_SEC", "3")),

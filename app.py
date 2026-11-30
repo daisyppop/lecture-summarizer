@@ -244,9 +244,9 @@ def process(data: dict, history: list, lectures: list, request: gr.Request):
         history.append({"role": "assistant", "content": _bold(res.summary_md)})
         history.append({"role": "assistant", "content": {"path": str(res.zip_path)}})
         history.append({"role": "assistant", "content":
-                        "정리한 내용에 대해 궁금한 게 있으면 아래 입력창에 물어보세요. 예) 과제 마감이 언제야? · 3번 개념 다시 설명해줘"})
+                        "강의 전체를 받아 적어 두었어요. 무엇이든 물어보세요. 예) 10분~15분 사이에 무슨 말 했어? · p.7은 무슨 내용이야? · 시험 범위 다시 알려줘"})
         lectures = lectures + [{"title": title, "summary": res.summary_md, "notes": res.notes,
-                                "pdf_summary": res.pdf_summary}]
+                                "pdf_summary": res.pdf_summary, "pdf_pages": res.pdf_pages}]
     yield history, ready, lectures
 
 

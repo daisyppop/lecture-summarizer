@@ -5,7 +5,7 @@ from . import prompts
 from .config import get_settings
 from .gemini import GeminiClient
 
-MAX_CONTEXT_CHARS = 120_000  # 강의 여러 개를 올려도 요청이 너무 커지지 않게
+MAX_CONTEXT_CHARS = 400_000  # 강의 여러 개를 올려도 요청이 너무 커지지 않게 (약 50시간 분량 기록)
 
 
 def build_context(lectures: list[dict]) -> str:
@@ -13,9 +13,10 @@ def build_context(lectures: list[dict]) -> str:
     parts, size = [], 0
     for lec in reversed(lectures):
         block = (f"## 강의: {lec['title']}\n\n"
-                 f"### 정리본 (수업 중 공지·시험·과제 포함)\n{lec['summary']}\n\n"
-                 f"### 시간대별 상세 메모\n{lec.get('notes') or '(없음)'}\n\n"
-                 f"### 강의자료 PDF 요약\n{lec.get('pdf_summary') or '(없음)'}\n")
+                 f"### 정리본 (맨 위 '교수님이 짚어준 것' 포함)\n{lec['summary']}\n\n"
+                 f"### 시간순 수업 기록 (화면 + 교수 발언)\n{lec.get('notes') or '(영상 없음)'}\n\n"
+                 f"### 강의자료 페이지별 원문\n{lec.get('pdf_pages') or '(없음)'}\n\n"
+                 f"### 강의자료 요약\n{lec.get('pdf_summary') or '(없음)'}\n")
         if size + len(block) > MAX_CONTEXT_CHARS and parts:
             break
         parts.append(block[:MAX_CONTEXT_CHARS])

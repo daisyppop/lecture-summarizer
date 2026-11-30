@@ -58,7 +58,14 @@
   let draft = "";  // 화면이 다시 그려져도 쓰던 글이 사라지지 않게 기억
   const inputs = () => [...document.querySelectorAll(".ls-composer .ls-input")];
   const visibleInput = () => inputs().find((t) => t.offsetParent !== null) || inputs()[0];
-  const autosize = (t) => { t.style.height = "auto"; t.style.height = Math.min(t.scrollHeight, 200) + "px"; };
+  // 글 길이에 맞춰 입력칸 높이를 바꾼다. 소수점 반올림 때문에 1px 넘쳐서 위아래 화살표 스크롤바가
+  // 생기지 않도록, 최대 높이(200px)를 넘을 때만 스크롤을 켠다.
+  const autosize = (t) => {
+    t.style.height = "auto";
+    const h = t.scrollHeight + 2;
+    t.style.height = Math.min(h, 200) + "px";
+    t.style.overflowY = h > 200 ? "auto" : "hidden";
+  };
 
   function sendJob(obj) {
     const box = document.querySelector("#ls-job textarea, #ls-job input");
