@@ -209,3 +209,7 @@ body.ls-drag::after { content: "여기에 놓으면 바로 정리를 시작해�
 #ls-dock .ls-composer .ls-status { position: absolute; left: 66px; right: 64px; bottom: 21px; margin: 0;
   background: var(--ls-card); font-size: 13.5px; }
 #ls-dock .ls-composer:has(.ls-status:not(:empty)) .ls-types { visibility: hidden; }
+
+/* Gradio 진행 표시 막(시간 "0.7s", 흰 스크롤바)은 어디에도 띄우지 않는다 */
+#chat > .wrap, #chat .wrap.translucent, #chat .wrap.generating, #chat .wrap.default,
+.progress-text, .timer, .eta-bar, .progress-level, .meta-text, .meta-text-center { display: none !important; }

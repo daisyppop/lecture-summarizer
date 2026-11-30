@@ -332,7 +332,10 @@ with gr.Blocks(title="강의 정리 도우미", fill_height=True) as demo:
 
     lec_box = gr.Textbox(elem_id="ls-lec", show_label=False, container=False, lines=1)  # 브라우저 저장용(숨김)
     lectures = gr.State([])  # 이 사용자가 분석한 강의들(대화 근거)
-    job.change(handle, [job, chatbot, lectures], [chatbot, pick, lectures, lec_box])  # 매번 고유한 값이 들어옴
+    # show_progress="hidden": Gradio가 처리 중에 대화 영역 위에 띄우는 진행 막(시간 표시 "0.7s"와 흰 스크롤바)을 끈다.
+    # 진행 상황은 입력창의 돌아가는 원과 대화창의 '정리하는 중' 상자로 보여준다.
+    job.change(handle, [job, chatbot, lectures], [chatbot, pick, lectures, lec_box],  # 매번 고유한 값이 들어옴
+               show_progress="hidden")
 
 
 # ---------- 링크 미리보기(카카오톡·인스타 DM·슬랙 등) ----------
