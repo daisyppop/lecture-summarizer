@@ -28,7 +28,12 @@ STATIC = Path(__file__).parent / "static"
 gr.set_static_paths(paths=[STATIC])
 
 # 아이콘은 style.css 에서 그린다(첫 화면의 HTML은 Gradio가 정리하면서 SVG 속성을 지워 버리기 때문)
-ICON_MARK = '<div class="ls-mark"></div>'
+def static_url(name: str) -> str:
+    f = (STATIC / name).resolve()
+    return f"/gradio_api/file={f}?v={int(f.stat().st_mtime)}"
+
+
+ICON_MARK = f'<img class="ls-mark" src="{static_url("logo.png")}" alt="">'
 ICON_PLUS = ""
 ICON_UP = ""
 
@@ -255,7 +260,7 @@ s_cfg = get_settings()
 FONTS = ('<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">'
          '<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Serif+KR:wght@500;600&display=swap">')
 HEAD = (
-    FONTS + "<script>window.LS_CFG = " + json.dumps({
+    FONTS + f'<link rel="icon" type="image/png" href="{static_url("favicon.png")}">' + "<script>window.LS_CFG = " + json.dumps({
         "directMaxMin": s_cfg.direct_max_minutes, "directMaxMB": s_cfg.direct_max_mb,
         "maxFrames": 150, "rawMaxMB": limits.MAX_UPLOAD_MB}) + ";</script>"
     + "".join(f'<script src="/gradio_api/file={(STATIC / n).resolve()}?v={int((STATIC / n).stat().st_mtime)}"></script>'
@@ -284,4 +289,5 @@ if __name__ == "__main__":
         auth_message="비밀번호를 입력하세요 (아이디: user)",
         allowed_paths=[str(Path(get_settings().output_dir).resolve())],
         max_file_size=f"{limits.MAX_UPLOAD_MB}mb",
+        favicon_path=str(STATIC / "favicon.png"),
     )
