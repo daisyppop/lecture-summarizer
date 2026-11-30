@@ -336,13 +336,23 @@ def _fast_groq(gem: GeminiClient, segs: list[Segment], slides: list, frames_futu
         return [(_seconds(m.group(1)) - 0.5, ln.strip()) for ln in text.splitlines()
                 if (m := STAMP_RE.match(ln.strip())) and "🖥" in ln]
 
-    def find_keys():
+    def find_keys_in(text: str):
         try:
-            text = gem.generate([prompts.KEYPOINT_TEXT_PROMPT.format(record=transcript[:MAX_RECORD_CHARS])])
-            return [ln.strip() for ln in text.splitlines() if KEY_RE.match(ln)]
+            out = gem.generate([prompts.KEYPOINT_TEXT_PROMPT.format(record=text)])
+            return [ln.strip() for ln in out.splitlines() if KEY_RE.match(ln)]
         except Exception as e:
             log(f"  Gemini로 교수님 언급 찾기 실패({e}) → Groq로")
             return None
+
+    def find_keys():
+        # 긴 기록을 한 번에 보내면 놓치는 발언이 많아서, 구간(약 15분)마다 나눠 동시에 찾는다
+        parts = ["\n".join(t for sec, t in voice if sg.start <= sec < sg.end) for sg in segs]
+        parts = [p for p in parts if p.strip()]
+        with ThreadPoolExecutor(max_workers=max(1, len(parts))) as kpool:
+            found = list(kpool.map(find_keys_in, parts))
+        if all(f is None for f in found):
+            return None
+        return [k for f in found for k in (f or [])]
 
     batches = [slides[i:i + SCREEN_BATCH] for i in range(0, len(slides), SCREEN_BATCH)]
     with ThreadPoolExecutor(max_workers=len(batches) + 1) as pool:
