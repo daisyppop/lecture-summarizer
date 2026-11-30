@@ -8,7 +8,7 @@
 
 ![화면](docs/screenshot.png)
 
-**배포 주소:** https://lecture-summarizer-tgsr.onrender.com (접속 비밀번호는 팀원에게 따로 공유, 아이디 `user`)
+**배포 주소:** https://lecture-summarizer-tgsr.onrender.com (로그인 없이 바로 사용, 1인당 하루 3회)
 
 > 무료 서버라 한동안 접속이 없으면 잠들어서, 처음 열 때 1분 정도 걸릴 수 있습니다.
 
@@ -118,6 +118,7 @@ lecture-summarizer/
 ├── cli.py                    # 명령줄 실행
 ├── lecture_summarizer/
 │   ├── config.py             # .env 설정 읽기
+│   ├── limits.py             # 공개 배포용 사용량 제한
 │   ├── media.py              # ffmpeg: 길이 확인, 분할, 음성 추출
 │   ├── slides.py             # OpenCV: 화면 전환 감지
 │   ├── transcribe.py         # Huggingface Whisper 받아쓰기

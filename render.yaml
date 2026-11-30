@@ -15,5 +15,12 @@ services:
         value: fallback
       - key: GEMINI_API_KEY
         sync: false
-      - key: APP_PASSWORD
-        sync: false
+      # 공개 사용 제한 (lecture_summarizer/limits.py)
+      - key: PER_USER_DAILY_LIMIT
+        value: "3"
+      - key: GLOBAL_DAILY_LIMIT
+        value: "30"
+      - key: MAX_VIDEO_MINUTES
+        value: "60"
+      - key: MAX_UPLOAD_MB
+        value: "500"
