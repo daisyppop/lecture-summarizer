@@ -19,14 +19,12 @@
   const SR = [96000, 88200, 64000, 48000, 44100, 32000, 24000, 22050, 16000, 12000, 11025, 8000, 7350];
   let busy = false;
 
-  const $ = (id) => document.getElementById(id);
-  const status = (msg) => { const el = $("ls-status"); if (el) el.textContent = msg || ""; };
+  const status = (msg) => document.querySelectorAll(".ls-status").forEach((el) => { el.textContent = msg || ""; });
   const setBusy = (b) => {
     busy = b;
-    const btn = $("ls-pick");
-    if (btn) { btn.disabled = b; btn.classList.toggle("busy", b); }
+    document.querySelectorAll(".ls-pick").forEach((el) => el.classList.toggle("compressing", b));
   };
-  const serverBusy = () => { const btn = $("ls-pick"); return btn && btn.dataset.state === "busy"; };
+  const serverBusy = () => !!document.querySelector('.ls-pick[data-state="busy"]');
   const mb = (n) => (n / 1048576).toFixed(n > 104857600 ? 0 : 1) + "MB";
   const stem = (name) => name.replace(/\.[^.]+$/, "");
   const once = (el, ev, ms) => new Promise((res, rej) => {
@@ -35,13 +33,34 @@
     el.addEventListener(ev, h);
   });
 
-  // ---------- 입력: 버튼 클릭, 파일 선택, 끌어다 놓기 ----------
-  document.addEventListener("click", (e) => {
-    const b = e.target.closest("#ls-pick");
-    if (!b || busy || serverBusy()) return;
-    const inp = $("ls-input");
+  // 숨겨진 파일 선택 칸(화면이 다시 그려져도 사라지지 않게 body에 직접 붙인다)
+  function fileInput() {
+    let inp = document.getElementById("ls-input");
+    if (!inp) {
+      inp = document.createElement("input");
+      inp.type = "file";
+      inp.id = "ls-input";
+      inp.multiple = true;
+      inp.accept = "video/*,audio/*,.pdf,.mkv,.avi,.mov";
+      inp.style.display = "none";
+      document.body.appendChild(inp);
+    }
+    return inp;
+  }
+
+  // ---------- 입력: 입력창 클릭, 파일 선택, 끌어다 놓기 ----------
+  const openPicker = () => {
+    if (busy || serverBusy()) return;
+    const inp = fileInput();
     inp.value = "";
     inp.click();
+  };
+  document.addEventListener("click", (e) => { if (e.target.closest(".ls-pick")) openPicker(); });
+  document.addEventListener("keydown", (e) => {
+    if ((e.key === "Enter" || e.key === " ") && e.target.closest && e.target.closest(".ls-pick")) {
+      e.preventDefault();
+      openPicker();
+    }
   });
   document.addEventListener("change", (e) => {
     if (e.target.id === "ls-input" && e.target.files.length) handle([...e.target.files]);
@@ -89,7 +108,7 @@
         }
 
         const prog = { a: 0, v: 0 };
-        const show = () => status(`영상 줄이는 중… 소리 ${Math.round(prog.a * 100)}% · 화면 ${Math.round(prog.v * 100)}%`);
+        const show = () => status(`영상을 가볍게 줄이는 중… 소리 ${Math.round(prog.a * 100)}% · 화면 ${Math.round(prog.v * 100)}%`);
         show();
         const [a, v] = await Promise.allSettled([
           extractAAC(f, (p) => { prog.a = p; show(); }),

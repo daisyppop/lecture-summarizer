@@ -3,7 +3,7 @@
 실행: python app.py → http://127.0.0.1:7860
 - 강의 영상이나 PDF를 올리면 바로 분석을 시작하고,
   진행 상황과 정리본, 다운로드 파일을 대화창에 보여준다.
-- 분석 방식은 자동(영상 → 실패 시 음성 → 받아쓰기)으로 고정, API 키는 서버 환경변수 사용.
+- 큰 영상은 브라우저에서 줄여서 올린다(static/client.js), 디자인은 static/style.css, API 키는 서버 환경변수 사용.
 - 로그인 없이 공개하되, lecture_summarizer/limits.py 의 제한(1인·전체 하루 횟수, 영상 길이, 용량)을 건다.
 - 환경변수 APP_PASSWORD 를 설정하면 비밀번호 로그인을 걸 수도 있다(선택).
 """
@@ -23,74 +23,52 @@ from lecture_summarizer.pipeline import run
 
 VIDEO_EXT = {".mp4", ".mov", ".mkv", ".webm", ".avi", ".m4v"}
 
-WELCOME = """
-<div class="welcome">
-  <div class="logo">✦</div>
-  <h1>강의 정리 도우미</h1>
-  <p>강의 영상이나 강의자료 PDF를 올리면 바로 정리해 드려요.<br>
-  영상과 PDF를 함께 선택하면 슬라이드 페이지까지 연결해서 정리해요.</p>
-</div>
-"""
+STATIC = Path(__file__).parent / "static"
+gr.set_static_paths(paths=[STATIC])
+
+ICON_MARK = ('<svg class="ls-mark" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" '
+             'stroke-linecap="round"><path d="M12 3v18M3 12h18M5.6 5.6l12.8 12.8M18.4 5.6 5.6 18.4"/></svg>')
+ICON_PLUS = ('<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">'
+             '<path d="M12 5v14M5 12h14"/></svg>')
+ICON_UP = ('<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" '
+           'stroke-linejoin="round"><path d="M12 19V5M5 12l7-7 7 7"/></svg>')
+
+
+def composer(busy: bool = False) -> str:
+    """파일 올리기 입력창. 클릭·끌어다 놓기·영상 줄이기는 static/client.js 가 맡는다."""
+    text = "정리하는 중이에요. 잠시만 기다려 주세요" if busy else "강의 영상이나 PDF를 끌어다 놓거나, 눌러서 선택하세요"
+    return (f'<div class="ls-composer ls-pick" role="button" tabindex="0" data-state="{"busy" if busy else "ready"}">'
+            f'<div class="ls-text">{text}</div>'
+            f'<div class="ls-bar"><span class="ls-plus">{ICON_PLUS}</span>'
+            f'<span class="ls-types">영상 · PDF · 최대 5시간</span><span class="ls-go">{ICON_UP}</span></div>'
+            '<div class="ls-status"></div></div>')
+
+
+def dock_html(busy: bool = False) -> str:
+    return composer(busy) + '<div class="ls-dock-foot">AI가 만든 정리본은 틀릴 수 있어요. 중요한 내용은 강의자료로 확인하세요.</div>'
+
+
+WELCOME = (f'<div class="ls-welcome">{ICON_MARK}<h1>어떤 강의를 정리해 드릴까요?</h1>{composer()}'
+           '<div class="ls-foot">영상과 PDF를 함께 올리면 슬라이드 페이지까지 연결해서 정리해요 · 큰 영상은 자동으로 줄여서 분석해요</div></div>')
 
 THEME = gr.themes.Base(
-    primary_hue=gr.themes.colors.indigo,
+    primary_hue=gr.themes.colors.stone,
     neutral_hue=gr.themes.colors.stone,
-    font=[gr.themes.GoogleFont("Noto Sans KR"), "system-ui", "sans-serif"],
+    font=["Pretendard Variable", "Pretendard", "Noto Sans KR", "system-ui", "sans-serif"],
     radius_size=gr.themes.sizes.radius_lg,
 ).set(
-    body_background_fill="#faf9f7",
-    body_background_fill_dark="#1e1e1c",
+    body_background_fill="#faf9f6",
+    body_background_fill_dark="#1f1e1c",
     block_border_width="0px",
     block_shadow="none",
     block_background_fill="transparent",
 )
 
-CSS = """
-.gradio-container { width: 100% !important; max-width: 820px !important; margin: 0 auto !important; padding-top: 8px !important; }
-footer { display: none !important; }
-#chat { background: transparent !important; border: none !important; }
-#chat .user { background: #efece6 !important; border: none !important; border-radius: 18px !important; }
-.dark #chat .user { background: #2e2d2a !important; }
-#chat .bot { background: transparent !important; border: none !important; box-shadow: none !important; }
-/* 메시지 아래 복사·공유·삭제 아이콘 숨김 */
-#chat .message-buttons, #chat .message-buttons-left, #chat .message-buttons-right,
-#chat .icon-button-wrapper, #chat .icon-buttons, #chat button[aria-label="Share"],
-#chat button[aria-label="Clear"], #chat .share-button { display: none !important; }
-.welcome { text-align:center; margin-top: 16vh; }
-.welcome .logo { font-size: 34px; color: #5b5bd6; }
-.welcome h1 { font-size: 30px; font-weight: 500; margin: 8px 0 12px; letter-spacing: -0.5px; }
-.welcome p { opacity: .65; line-height: 1.7; }
-#ls-payload { display: none !important; }
-#ls-box { width: 100%; }
-#ls-pick { width: 100%; min-height: 64px; border: 1px solid #e3dfd8; border-radius: 26px; background: #fff;
-           box-shadow: 0 4px 20px rgba(0,0,0,.06); font-size: 16px; font-weight: 500; color: #3f3d56; cursor: pointer; }
-#ls-pick:hover:not(:disabled) { background: #f6f5f2; }
-#ls-pick:disabled { opacity: .6; cursor: default; }
-.dark #ls-pick { background: #2a2927; border-color: #3a3935; color: #e7e5e0; }
-#ls-status { text-align: center; font-size: 13px; opacity: .7; margin-top: 6px; }
-#ls-status:empty { display: none; }
-body.ls-drag::after { content: "여기에 놓으면 바로 정리를 시작해요"; position: fixed; inset: 12px; z-index: 9999;
-           display: flex; align-items: center; justify-content: center; font-size: 22px; font-weight: 500;
-           color: #5b5bd6; background: rgba(250,249,247,.92); border: 2px dashed #8b8be8; border-radius: 24px; }
-#hint { text-align:center; font-size:12px; opacity:.5; margin-top:-4px; }
-"""
+CSS = (STATIC / "style.css").read_text(encoding="utf-8")
 
 
 AUDIO_EXT = {".aac", ".mp3", ".m4a", ".wav", ".ogg", ".flac", ".opus"}
 FRAME_RE = re.compile(r"^frame_(\d+)\.jpg$")
-STATIC = Path(__file__).parent / "static"
-gr.set_static_paths(paths=[STATIC])
-
-
-def pick_html(busy: bool = False) -> str:
-    """업로드 버튼. 클릭·파일 처리는 static/client.js 가 맡는다(브라우저에서 영상을 줄여서 올림)."""
-    label = "정리하는 중..." if busy else "강의 영상 · PDF 올리기"
-    return (f'<div id="ls-box"><button id="ls-pick" type="button" data-state="{"busy" if busy else "ready"}"'
-            f'{" disabled" if busy else ""}>{label}</button>'
-            '<input id="ls-input" type="file" multiple accept="video/*,audio/*,.pdf,.mkv,.avi" style="display:none">'
-            '<div id="ls-status"></div></div>')
-
-
 def _paths(files) -> list[str]:
     if not files:
         return []
@@ -154,7 +132,7 @@ def process(files, history: list, request: gr.Request):
         elif ext == ".pdf":
             pdf = pdf or p
 
-    busy, ready = gr.HTML(pick_html(True)), gr.HTML(pick_html(False))
+    busy, ready = gr.HTML(dock_html(True)), gr.HTML(dock_html(False))
     desc = _describe(meta, paths)
     if desc:
         history = history + [{"role": "user", "content": "  \n".join(desc)}]
@@ -223,14 +201,18 @@ def process(files, history: list, request: gr.Request):
     else:
         res = box["res"]
         status["metadata"] = {"title": "정리 완료", "status": "done"}
-        history.append({"role": "assistant", "content": res.summary_md})
+        # 한국어에서 '**굵게**를'처럼 조사가 붙으면 마크다운 굵게가 안 먹는 경우가 있어 HTML로 바꿔 둔다
+        md = re.sub(r"\*\*([^*\n]+?)\*\*", r"<strong>\1</strong>", res.summary_md)
+        history.append({"role": "assistant", "content": md})
         history.append({"role": "assistant", "content": {"path": str(res.zip_path)}})
     yield history, ready, None
 
 
 s_cfg = get_settings()
+FONTS = ('<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">'
+         '<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Serif+KR:wght@500;600&display=swap">')
 HEAD = (
-    "<script>window.LS_CFG = " + json.dumps({
+    FONTS + "<script>window.LS_CFG = " + json.dumps({
         "directMaxMin": s_cfg.direct_max_minutes, "directMaxMB": s_cfg.direct_max_mb,
         "maxFrames": 150, "rawMaxMB": limits.MAX_UPLOAD_MB}) + ";</script>"
     + "".join(f'<script src="/gradio_api/file={(STATIC / n).resolve()}?v={int((STATIC / n).stat().st_mtime)}"></script>'
@@ -241,10 +223,8 @@ with gr.Blocks(title="강의 정리 도우미", fill_height=True) as demo:
     chatbot = gr.Chatbot(elem_id="chat", show_label=False, container=False,
                          placeholder=WELCOME, scale=1, buttons=[],
                          allow_file_downloads=True)
-    pick = gr.HTML(pick_html(False), elem_id="ls-pick-wrap")
+    pick = gr.HTML(dock_html(False), elem_id="ls-dock")
     payload = gr.File(file_count="multiple", elem_id="ls-payload", show_label=False)
-    gr.HTML(f'<div id="hint">1인당 하루 {limits.PER_USER_DAILY}회 · 최대 {_hms(limits.MAX_VIDEO_MINUTES * 60)} · '
-            f'큰 영상은 자동으로 줄여서 분석 · 끌어다 놓아도 돼요</div>')
 
     payload.upload(process, [payload, chatbot], [chatbot, pick, payload])
 

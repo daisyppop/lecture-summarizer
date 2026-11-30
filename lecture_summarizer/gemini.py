@@ -5,6 +5,9 @@
   1) 요청 사이에 최소 간격을 두고
   2) 429(한도 초과)/5xx 오류는 점점 길게 기다리며 재시도한다.
 """
+import hashlib
+import os
+import shutil
 import threading
 import time
 from pathlib import Path
@@ -16,6 +19,22 @@ from google.genai import errors, types
 from .config import Settings
 
 RETRYABLE = {429, 500, 502, 503, 504}
+
+
+def ascii_copy(path: str | Path) -> Path:
+    """Gemini 업로드는 파일 이름을 요청 헤더에 넣는데, 헤더는 영문만 허용한다.
+    한글 등 영문이 아닌 이름이면 같은 폴더에 영문 이름으로 연결(복사)해서 그 경로를 쓴다."""
+    p = Path(path)
+    if p.name.isascii():
+        return p
+    suffix = p.suffix if p.suffix.isascii() else ""
+    safe = p.with_name(f"upload_{hashlib.md5(p.name.encode()).hexdigest()[:10]}{suffix}")
+    if not safe.exists():
+        try:
+            os.link(p, safe)  # 같은 디스크면 복사 없이 바로 연결
+        except OSError:
+            shutil.copy(p, safe)
+    return safe
 
 
 class GeminiClient:
@@ -45,7 +64,7 @@ class GeminiClient:
         """Files API로 업로드하고 처리(PROCESSING)가 끝날 때까지 기다린다."""
         self.log(f"  파일 업로드 중: {Path(path).name} ({Path(path).stat().st_size / 1048576:.1f}MB)")
         config = types.UploadFileConfig(mime_type=mime_type) if mime_type else None
-        f = self.client.files.upload(file=str(path), config=config)
+        f = self.client.files.upload(file=str(ascii_copy(path)), config=config)
         waited = 0
         while f.state and f.state.name == "PROCESSING":
             if waited >= 600:
