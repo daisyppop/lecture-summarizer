@@ -33,7 +33,7 @@ ICON_PLUS = ""
 ICON_UP = ""
 
 
-def composer(busy: bool = False, welcome: bool = False) -> str:
+def composer(busy: bool = False, welcome: bool = False, status: str = "") -> str:
     """입력창: 질문 입력 + 파일 올리기(+). 클릭·전송·끌어다 놓기·영상 줄이기는 static/client.js 가 맡는다."""
     hint = ("강의 영상이나 PDF를 올려 주세요. 원하는 정리 방향을 적어도 돼요"
             if welcome else "정리한 강의에 대해 물어보세요")
@@ -43,11 +43,12 @@ def composer(busy: bool = False, welcome: bool = False) -> str:
             f'<div class="ls-bar"><div class="ls-icon ls-plus ls-pick" role="button" tabindex="0" title="영상·PDF 올리기"></div>'
             f'<div class="ls-types">영상 · PDF · 최대 5시간</div>'
             f'<div class="ls-icon ls-go" role="button" tabindex="0" title="보내기"></div></div>'
-            '<div class="ls-status"></div></div>')
+            f'<div class="ls-status">{status}</div></div>')
 
 
-def dock_html(busy: bool = False) -> str:
-    return composer(busy) + '<div class="ls-dock-foot">AI가 만든 정리본은 틀릴 수 있어요. 중요한 내용은 강의자료로 확인하세요.</div>'
+def dock_html(busy: bool = False, status: str = "") -> str:
+    """status: 처리 중일 때 입력창 아래 돌아가는 원 옆에 보여줄 문구"""
+    return composer(busy, status=status) + '<div class="ls-dock-foot">AI가 만든 정리본은 틀릴 수 있어요. 중요한 내용은 강의자료로 확인하세요.</div>'
 
 
 WELCOME = (f'<div class="ls-welcome">{ICON_MARK}<h1>어떤 강의를 정리해 드릴까요?</h1>{composer(welcome=True)}'
@@ -121,7 +122,7 @@ def handle(job: str, history: list, lectures: list, request: gr.Request):
 def chat(question: str, history: list, lectures: list, request: gr.Request):
     """분석한 강의 자료를 근거로 답한다(글자가 흘러나오듯 표시)."""
     history = history + [{"role": "user", "content": question}]
-    busy, ready, keep = gr.HTML(dock_html(True)), gr.HTML(dock_html(False)), gr.skip()
+    busy, ready, keep = gr.HTML(dock_html(True, "답을 쓰고 있어요…")), gr.HTML(dock_html(False)), gr.skip()
     if not lectures:
         history.append({"role": "assistant", "content":
                         "먼저 강의 영상이나 PDF를 올려 주세요. 정리한 내용을 바탕으로 답해 드릴게요."})
@@ -172,7 +173,7 @@ def process(data: dict, history: list, lectures: list, request: gr.Request):
         elif ext == ".pdf":
             pdf = pdf or p
 
-    busy, ready, keep = gr.HTML(dock_html(True)), gr.HTML(dock_html(False)), gr.skip()
+    busy, ready, keep = gr.HTML(dock_html(True, "강의를 듣고 정리하는 중이에요…")), gr.HTML(dock_html(False)), gr.skip()
     desc = _describe(meta, paths) + ([f"💬 {request_text}"] if request_text else [])
     if desc:
         history = history + [{"role": "user", "content": "  \n".join(desc)}]

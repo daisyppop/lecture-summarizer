@@ -180,7 +180,6 @@
 
   const clearChips = () => document.querySelectorAll(".ls-chips-slot").forEach((el) => { el.innerHTML = ""; });
 
-  const fmtSec = (s) => (s >= 60 ? `${Math.floor(s / 60)}분 ${Math.round(s % 60)}초` : `${Math.max(1, Math.round(s))}초`);
 
   async function handle(files) {
     setBusy(true);
@@ -235,13 +234,10 @@
       if (!out.length) { clearChips(); status(""); status("강의 영상이나 PDF 파일을 올려 주세요.", true); return; }
 
       const total = out.reduce((s, x) => s + x.size, 0);
-      const t0 = performance.now();
       status(`올리는 중… 0% · 0MB / ${mb(total)}`);
       const paths = await uploadWithProgress(out, (done, all) => {
         const pct = Math.floor((done / all) * 100);
-        const sec = (performance.now() - t0) / 1000;
-        const left = done > 0 && sec > 1 ? ((all - done) / (done / sec)) : 0;
-        status(`올리는 중… ${pct}% · ${mb(done)} / ${mb(all)}` + (left > 1 ? ` · 약 ${fmtSec(left)} 남음` : ""));
+        status(`올리는 중… ${pct}% · ${mb(done)} / ${mb(all)}`);
       });
       status("올리기 완료 · 분석을 시작해요…");
       sendJob({ paths, meta, text: takeText() });

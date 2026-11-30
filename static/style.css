@@ -120,20 +120,17 @@ footer, #ls-job { display: none !important; }
 .ls-composer .ls-go { --ls-ico: url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A//www.w3.org/2000/svg%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%222.2%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%3E%3Cpath%20d%3D%22M12%2019V5M5%2012l7-7%207%207%22/%3E%3C/svg%3E"); }
 
 .ls-status:empty { display: none; }
-.ls-status { margin-top: 10px; font-size: 13.5px; color: var(--ls-ink); display: flex; align-items: center; gap: 10px; }
-.ls-status::before { content: ""; width: 16px; height: 16px; border-radius: 50%; box-sizing: border-box;
-  border-width: 2.2px !important; border-style: solid !important; border-color: var(--ls-line) !important;
-  border-top-color: var(--ls-ink) !important; animation: ls-spin .7s linear infinite; flex: none; }
+.ls-status { margin-top: 12px; font-size: 14px; font-weight: 500; color: var(--ls-ink); display: flex; align-items: center; gap: 10px; }
+.ls-status::before { content: ""; width: 18px; height: 18px; border-radius: 50%; box-sizing: border-box;
+  border-width: 2.6px !important; border-style: solid !important; border-color: rgba(120,112,98,.25) !important;
+  border-top-color: var(--ls-ink) !important; border-right-color: var(--ls-ink) !important;
+  animation: ls-spin .8s linear infinite; flex: none; }
 .ls-status.err { color: #b3402c; }
 .ls-status.err::before { display: none; }
 @keyframes ls-spin { to { transform: rotate(360deg); } }
 
-/* 처리 중: 보내기 버튼이 돌아가는 원으로 바뀐다 */
-.ls-composer[data-state="busy"] .ls-go, .ls-composer.compressing .ls-go { background: transparent; cursor: default; }
-.ls-composer[data-state="busy"] .ls-go::before, .ls-composer.compressing .ls-go::before {
-  -webkit-mask: none; mask: none; background: transparent; width: 22px; height: 22px; border-radius: 50%; box-sizing: border-box;
-  border-width: 2.5px !important; border-style: solid !important; border-color: var(--ls-line) !important;
-  border-top-color: var(--ls-ink) !important; animation: ls-spin .7s linear infinite; }
+/* 처리 중: 보내기 버튼은 흐리게만 (돌아가는 원은 왼쪽 상태 표시에만) */
+.ls-composer[data-state="busy"] .ls-go, .ls-composer.compressing .ls-go { opacity: .3; cursor: default; }
 .ls-composer[data-state="busy"] .ls-plus, .ls-composer.compressing .ls-plus { opacity: .4; cursor: default; }
 /* 고른 파일 칩이 살짝 반짝이며 처리 중임을 보여준다 */
 .ls-composer.compressing .ls-chip { animation: ls-pulse 1.4s ease-in-out infinite; }
