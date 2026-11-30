@@ -1,0 +1,19 @@
+# Render Blueprint: 저장소를 연결하면 이 설정대로 무료 웹 서비스가 만들어진다.
+services:
+  - type: web
+    name: lecture-summarizer
+    runtime: python
+    plan: free
+    buildCommand: pip install -r requirements-deploy.txt
+    startCommand: python app.py
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.7
+      - key: ENABLE_TRANSCRIPT
+        value: "0"
+      - key: SLIDE_DETECTION
+        value: fallback
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: APP_PASSWORD
+        sync: false

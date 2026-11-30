@@ -1,0 +1,11 @@
+# torch는 CPU 버전으로 설치 (배포 서버 용량 절약, GPU 버전은 수 GB)
+--extra-index-url https://download.pytorch.org/whl/cpu
+torch
+google-genai>=1.0
+python-dotenv
+opencv-python-headless
+numpy
+transformers
+soundfile
+imageio-ffmpeg
+gradio>=6.0

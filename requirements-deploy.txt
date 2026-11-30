@@ -1,0 +1,8 @@
+# 무료 배포 서버(Render, RAM 512MB)용 경량 패키지 목록
+# Whisper(torch, transformers)는 메모리가 부족해 빼고, 받아쓰기 기능은 꺼서 배포한다.
+google-genai>=1.0
+python-dotenv
+opencv-python-headless
+numpy
+imageio-ffmpeg
+gradio>=6.0

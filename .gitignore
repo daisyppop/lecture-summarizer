@@ -1,0 +1,18 @@
+# API 키 - 절대 커밋 금지
+.env
+
+# 결과물·영상
+outputs/
+*.mp4
+*.mov
+*.mkv
+*.mp3
+*.wav
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+.ipynb_checkpoints/
+.DS_Store
