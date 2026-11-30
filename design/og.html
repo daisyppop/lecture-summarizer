@@ -1,0 +1,44 @@
+<!doctype html><html><head><meta charset="utf-8"><style>
+@font-face { font-family: P; src: url(PretendardVariable.woff2) format("woff2"); font-weight: 100 900; }
+* { margin: 0; box-sizing: border-box; }
+body { width: 1200px; height: 630px; overflow: hidden; background: #faf9f6; font-family: P, sans-serif; color: #2b2a27; position: relative; }
+.glow { position: absolute; width: 760px; height: 760px; border-radius: 50%; right: -180px; top: -160px;
+  background: radial-gradient(circle, #efe9dd 0%, rgba(239,233,221,0) 70%); }
+.left { position: absolute; left: 84px; top: 92px; width: 520px; }
+.logo { width: 76px; height: 76px; border-radius: 50%; box-shadow: 0 0 0 1px #e6e2d9, 0 8px 22px rgba(0,0,0,.10); display: block; }
+h1 { font-family: "Noto Serif CJK KR", serif; font-weight: 600; font-size: 66px; letter-spacing: -2px; margin: 30px 0 20px; line-height: 1.15; }
+p.sub { font-size: 25px; line-height: 1.6; color: #5f5b53; letter-spacing: -0.4px; }
+p.sub b { color: #2b2a27; font-weight: 700; }
+.chips { display: flex; gap: 10px; margin-top: 34px; }
+.chip { font-size: 17px; font-weight: 600; padding: 9px 16px; border-radius: 999px; background: #efece5; color: #3d3a34; letter-spacing: -0.2px; }
+.url { position: absolute; left: 84px; bottom: 44px; font-size: 16px; color: #9a958b; letter-spacing: 0.2px; }
+.card { position: absolute; right: 70px; top: 112px; width: 470px; background: #fff; border-radius: 26px; padding: 30px 30px 26px;
+  box-shadow: 0 1px 2px rgba(0,0,0,.04), 0 24px 60px rgba(60,50,30,.12); border: 1px solid #ece8df; }
+.card h2 { font-size: 22px; font-weight: 800; letter-spacing: -0.5px; margin-bottom: 6px; }
+.card .note { font-size: 13.5px; color: #9a958b; margin-bottom: 18px; }
+.item { padding: 14px 0; border-top: 1px solid #f0ece4; }
+.tag { display: inline-block; font-size: 13px; font-weight: 700; padding: 3px 9px; border-radius: 7px; margin-right: 8px; vertical-align: 1px; }
+.t1 { background: #fde8e4; color: #b3402c; } .t2 { background: #e6eefc; color: #2f5bb5; } .t3 { background: #fbf1d9; color: #946a10; }
+.time { font-size: 14px; color: #9a958b; font-weight: 600; margin-right: 6px; }
+.what { font-size: 17.5px; font-weight: 700; letter-spacing: -0.4px; }
+.quote { font-size: 14.5px; color: #7d7a72; margin-top: 6px; padding-left: 2px; }
+</style></head><body>
+<div class="glow"></div>
+<div class="left">
+  <img class="logo" src="logo.png">
+  <h1>강의 정리 도우미</h1>
+  <p class="sub">긴 강의 영상과 PDF를 올리면<br><b>교수님이 말한 시험·과제·공지</b>를<br>찾아서 정리해 드려요</p>
+  <div class="chips"><span class="chip">🎯 시험·과제 콕 집기</span><span class="chip">💬 강의 내용으로 대화</span><span class="chip">무료</span></div>
+</div>
+<div class="url">lecture-summarizer-tgsr.onrender.com</div>
+<div class="card">
+  <h2>🎯 교수님이 짚어준 것</h2>
+  <div class="note">교수님이 수업 중 실제로 말한 것만 모았어요</div>
+  <div class="item"><span class="tag t1">시험</span><span class="time">24:10</span><span class="what">이 네 단계 순서가 기말에 나와요</span>
+    <div class="quote">🗣 「이 순서 그대로 기말에 냅니다」 · p.12</div></div>
+  <div class="item"><span class="tag t2">과제</span><span class="time">41:05</span><span class="what">실습 3, 다음 주 월요일까지 제출</span>
+    <div class="quote">🗣 「월요일 자정까지 올리세요」 · p.18</div></div>
+  <div class="item"><span class="tag t3">집중</span><span class="time">52:30</span><span class="what">이 부분이 핵심이에요</span>
+    <div class="quote">🗣 「여기 잘 보세요, 이걸 왜 먼저 하는지가 핵심」</div></div>
+</div>
+</body></html>

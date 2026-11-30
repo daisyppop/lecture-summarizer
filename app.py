@@ -334,12 +334,56 @@ with gr.Blocks(title="강의 정리 도우미", fill_height=True) as demo:
     job.change(handle, [job, chatbot, lectures], [chatbot, pick, lectures, lec_box])  # 매번 고유한 값이 들어옴
 
 
-if __name__ == "__main__":
+# ---------- 링크 미리보기(카카오톡·인스타 DM·슬랙 등) ----------
+SITE_TITLE = "강의 정리 도우미"
+SITE_DESC = "긴 강의 영상과 PDF를 올리면 교수님이 말한 시험·과제·공지를 찾아서 정리해 드려요. 정리한 강의로 대화도 할 수 있어요."
+META_RE = re.compile(r'<meta\s+(?:property="og:[^"]*"|name="twitter:[^"]*")[^>]*?/?>', re.S)
+
+
+def build_app():
+    """Gradio 기본 미리보기(그루트 그림)를 이 사이트 전용 이미지·제목·설명으로 바꿔서 내보낸다."""
+    import gzip
+    import uvicorn  # noqa: F401  (아래 실행부에서 사용)
+    from fastapi import FastAPI, Request
+    from fastapi.responses import FileResponse, Response
+
+    app = FastAPI()
+
+    @app.get("/og.png", include_in_schema=False)
+    def og_image():
+        return FileResponse(STATIC / "og.png", media_type="image/png",
+                            headers={"Cache-Control": "public, max-age=86400"})
+
+    @app.middleware("http")
+    async def share_meta(request: Request, call_next):
+        response = await call_next(request)
+        if request.url.path not in ("/", "") or "text/html" not in response.headers.get("content-type", ""):
+            return response
+        body = b"".join([chunk async for chunk in response.body_iterator])
+        headers = {k: v for k, v in response.headers.items() if k.lower() not in ("content-length", "content-encoding")}
+        if "gzip" in response.headers.get("content-encoding", ""):
+            body = gzip.decompress(body)
+        base = (os.getenv("RENDER_EXTERNAL_URL") or str(request.base_url)).rstrip("/")
+        meta = (f'<meta name="description" content="{SITE_DESC}" />'
+                f'<meta property="og:type" content="website" />'
+                f'<meta property="og:site_name" content="{SITE_TITLE}" />'
+                f'<meta property="og:title" content="{SITE_TITLE}" />'
+                f'<meta property="og:description" content="{SITE_DESC}" />'
+                f'<meta property="og:url" content="{base}/" />'
+                f'<meta property="og:image" content="{base}/og.png" />'
+                f'<meta property="og:image:width" content="1200" /><meta property="og:image:height" content="630" />'
+                f'<meta property="og:image:alt" content="{SITE_TITLE} — 교수님이 짚어준 시험·과제·공지" />'
+                f'<meta name="twitter:card" content="summary_large_image" />'
+                f'<meta name="twitter:title" content="{SITE_TITLE}" />'
+                f'<meta name="twitter:description" content="{SITE_DESC}" />'
+                f'<meta name="twitter:image" content="{base}/og.png" />')
+        html = META_RE.sub("", body.decode("utf-8"))
+        html = html.replace("<head>", "<head>" + meta, 1)
+        return Response(html, status_code=response.status_code, headers=headers, media_type="text/html")
+
     password = os.getenv("APP_PASSWORD")
-    port = os.getenv("PORT")  # Render 등 배포 서버가 정해주는 포트
-    demo.queue(default_concurrency_limit=2).launch(
-        server_name="0.0.0.0" if port else None,
-        server_port=int(port) if port else None,
+    return gr.mount_gradio_app(
+        app, demo.queue(default_concurrency_limit=2), path="/",
         theme=THEME, css=CSS, head=HEAD,
         auth=("user", password) if password else None,
         auth_message="비밀번호를 입력하세요 (아이디: user)",
@@ -347,3 +391,10 @@ if __name__ == "__main__":
         max_file_size=f"{limits.MAX_UPLOAD_MB}mb",
         favicon_path=str(STATIC / "favicon.png"),
     )
+
+
+if __name__ == "__main__":
+    import uvicorn
+    port = os.getenv("PORT")  # Render 등 배포 서버가 정해주는 포트
+    print(f"* Running on local URL:  http://{'0.0.0.0' if port else '127.0.0.1'}:{port or 7860}", flush=True)
+    uvicorn.run(build_app(), host="0.0.0.0" if port else "127.0.0.1", port=int(port or 7860), log_level="warning")
