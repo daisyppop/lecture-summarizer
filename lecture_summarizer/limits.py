@@ -13,19 +13,21 @@ KST = timezone(timedelta(hours=9))
 PER_USER_DAILY = int(os.getenv("PER_USER_DAILY_LIMIT", "3"))
 GLOBAL_DAILY = int(os.getenv("GLOBAL_DAILY_LIMIT", "30"))
 MAX_VIDEO_MINUTES = float(os.getenv("MAX_VIDEO_MINUTES", "300"))
+CHAT_DAILY = int(os.getenv("CHAT_DAILY_LIMIT", "40"))  # 1인당 하루 질문 수
 MAX_UPLOAD_MB = int(os.getenv("MAX_UPLOAD_MB", "1024"))  # 브라우저에서 못 줄인 원본을 올릴 때의 한도
 
 _lock = threading.Lock()
 _day = ""
 _per_user: dict[str, int] = {}
+_chat: dict[str, int] = {}
 _total = 0
 
 
 def _reset_if_new_day() -> None:
-    global _day, _per_user, _total
+    global _day, _per_user, _chat, _total
     today = datetime.now(KST).strftime("%Y-%m-%d")
     if today != _day:
-        _day, _per_user, _total = today, {}, 0
+        _day, _per_user, _chat, _total = today, {}, {}, 0
 
 
 def client_id(request) -> str:
@@ -59,3 +61,13 @@ def release(user: str) -> None:
         if _per_user.get(user, 0) > 0:
             _per_user[user] -= 1
             _total = max(_total - 1, 0)
+
+
+def try_chat(user: str) -> str | None:
+    """질문 1회 차감. 한도를 넘으면 안내 문구."""
+    with _lock:
+        _reset_if_new_day()
+        if _chat.get(user, 0) >= CHAT_DAILY:
+            return f"오늘 질문은 {CHAT_DAILY}번까지예요. 내일 다시 물어봐 주세요."
+        _chat[user] = _chat.get(user, 0) + 1
+        return None

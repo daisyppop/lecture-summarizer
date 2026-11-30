@@ -127,6 +127,27 @@ class GeminiClient:
                 delay = min(delay * 2, 120)
         raise RuntimeError(f"Gemini가 지금 너무 바빠요. 잠시 후 다시 시도해 주세요. ({last_error})")
 
+    def stream(self, contents: list, system: str | None = None):
+        """답을 조금씩 받아서 흘려보낸다(대화용). 모델이 바쁘면 다음 모델로 넘어간다."""
+        config = types.GenerateContentConfig(system_instruction=system) if system else None
+        last_error: Exception | None = None
+        for model in self.models:
+            self._throttle()
+            started = False
+            try:
+                for chunk in self.client.models.generate_content_stream(
+                        model=model, contents=contents, config=config):
+                    if chunk.text:
+                        started = True
+                        yield chunk.text
+                return
+            except Exception as e:
+                if started:  # 이미 답을 보내기 시작했으면 그대로 끝낸다
+                    raise
+                last_error = e
+                self.log(f"  {model} 대화 실패 → 다른 모델로 시도 ({e})")
+        raise RuntimeError(f"지금 답을 만들 수 없어요. 잠시 후 다시 물어봐 주세요. ({last_error})")
+
     def cleanup(self) -> None:
         """업로드한 파일을 Gemini 서버에서 지운다."""
         for name in self._uploaded:

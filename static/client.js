@@ -19,12 +19,16 @@
   const SR = [96000, 88200, 64000, 48000, 44100, 32000, 24000, 22050, 16000, 12000, 11025, 8000, 7350];
   let busy = false;
 
-  const status = (msg) => document.querySelectorAll(".ls-status").forEach((el) => { el.textContent = msg || ""; });
+  // 진행 중이면 돌아가는 원과 함께, 오류면 원 없이 붉은 글씨로
+  const status = (msg, isErr = false) => document.querySelectorAll(".ls-status").forEach((el) => {
+    el.textContent = msg || "";
+    el.classList.toggle("err", !!isErr);
+  });
   const setBusy = (b) => {
     busy = b;
-    document.querySelectorAll(".ls-pick").forEach((el) => el.classList.toggle("compressing", b));
+    document.querySelectorAll(".ls-composer").forEach((el) => el.classList.toggle("compressing", b));
   };
-  const serverBusy = () => !!document.querySelector('.ls-pick[data-state="busy"]');
+  const serverBusy = () => !!document.querySelector('.ls-composer[data-state="busy"]');
   const mb = (n) => n >= 1073741824 ? (n / 1073741824).toFixed(1) + "GB"
     : n >= 1048576 ? (n / 1048576).toFixed(n > 104857600 ? 0 : 1) + "MB"
     : Math.max(1, Math.round(n / 1024)) + "KB";
@@ -50,20 +54,74 @@
     return inp;
   }
 
-  // ---------- 입력: 입력창 클릭, 파일 선택, 끌어다 놓기 ----------
+  // ---------- 입력: 글 입력·보내기, + 로 파일 선택, 끌어다 놓기 ----------
+  let draft = "";  // 화면이 다시 그려져도 쓰던 글이 사라지지 않게 기억
+  const inputs = () => [...document.querySelectorAll(".ls-composer .ls-input")];
+  const visibleInput = () => inputs().find((t) => t.offsetParent !== null) || inputs()[0];
+  const autosize = (t) => { t.style.height = "auto"; t.style.height = Math.min(t.scrollHeight, 200) + "px"; };
+
+  function sendJob(obj) {
+    const box = document.querySelector("#ls-job textarea, #ls-job input");
+    if (!box) throw new Error("화면을 새로고침해 주세요.");
+    box.value = JSON.stringify(Object.assign({ nonce: Date.now() + Math.random() }, obj));
+    box.dispatchEvent(new Event("input", { bubbles: true }));
+  }
+  function takeText() {
+    const t = draft.trim();
+    draft = "";
+    inputs().forEach((x) => { x.value = ""; autosize(x); });
+    return t;
+  }
+  function sendChat() {
+    if (busy || serverBusy()) return;
+    const text = draft.trim();
+    if (!text) { const t = visibleInput(); if (t) t.focus(); return; }
+    takeText();
+    sendJob({ chat: text });
+  }
   const openPicker = () => {
     if (busy || serverBusy()) return;
     const inp = fileInput();
     inp.value = "";
     inp.click();
   };
-  document.addEventListener("click", (e) => { if (e.target.closest(".ls-pick")) openPicker(); });
+
+  document.addEventListener("click", (e) => {
+    if (e.target.closest(".ls-pick")) return openPicker();
+    if (e.target.closest(".ls-go")) return sendChat();
+    const c = e.target.closest(".ls-composer");
+    if (c && !e.target.closest("textarea")) { const t = c.querySelector(".ls-input"); if (t) t.focus(); }
+  });
+  document.addEventListener("input", (e) => {
+    if (e.target.classList && e.target.classList.contains("ls-input")) {
+      draft = e.target.value;
+      autosize(e.target);
+    }
+  });
   document.addEventListener("keydown", (e) => {
-    if ((e.key === "Enter" || e.key === " ") && e.target.closest && e.target.closest(".ls-pick")) {
+    const t = e.target;
+    if (t.classList && t.classList.contains("ls-input") && e.key === "Enter" && !e.shiftKey && !e.isComposing && e.keyCode !== 229) {
+      e.preventDefault();
+      sendChat();
+    } else if ((e.key === "Enter" || e.key === " ") && t.closest && t.closest(".ls-pick")) {
       e.preventDefault();
       openPicker();
     }
   });
+  // 입력창이 새로 그려지면: 안내 문구 자리를 글 입력칸으로 바꾸고, 쓰던 글을 되살린다
+  function mountInputs() {
+    document.querySelectorAll(".ls-composer .ls-hint").forEach((h) => {
+      const t = document.createElement("textarea");
+      t.className = "ls-input";
+      t.rows = 1;
+      t.placeholder = h.textContent;
+      h.replaceWith(t);
+    });
+    inputs().forEach((t) => { if (!t.value && draft) { t.value = draft; autosize(t); } });
+  }
+  new MutationObserver(mountInputs).observe(document.documentElement, { childList: true, subtree: true });
+  document.addEventListener("DOMContentLoaded", mountInputs);
+
   document.addEventListener("change", (e) => {
     if (e.target.id === "ls-input" && e.target.files.length) handle([...e.target.files]);
   });
@@ -91,8 +149,8 @@
       const kind = /\.pdf$/i.test(f.name) ? "PDF" : (f.type.startsWith("audio/") || AUDIO_RE.test(f.name)) ? "소리" : "영상";
       return `<span class="ls-chip"><b>${kind}</b>${esc(f.name)}<i>${mb(f.size)}</i></span>`;
     }).join("");
-    document.querySelectorAll(".ls-composer .ls-text").forEach((el) => { el.innerHTML = `<div class="ls-chips">${chips}</div>`; });
-    status("파일을 확인하는 중…");
+    document.querySelectorAll(".ls-composer .ls-chips-slot").forEach((el) => { el.innerHTML = `<div class="ls-chips">${chips}</div>`; });
+    status("파일을 확인하는 중이에요…");
   }
 
   // 진행률이 보이는 업로드 (Gradio 업로드 주소로 직접 보낸다)
@@ -112,6 +170,8 @@
       xhr.send(fd);
     });
   }
+
+  const clearChips = () => document.querySelectorAll(".ls-chips-slot").forEach((el) => { el.innerHTML = ""; });
 
   const fmtSec = (s) => (s >= 60 ? `${Math.floor(s / 60)}분 ${Math.round(s % 60)}초` : `${Math.max(1, Math.round(s))}초`);
 
@@ -160,11 +220,12 @@
           out.push(f);
           meta.items.push({ kind: "video", name: f.name, size: f.size, duration: dur, mode: "raw" });
         } else {
-          status(`이 영상은 브라우저에서 줄일 수 없고 ${CFG.rawMaxMB}MB를 넘어서 올릴 수 없어요. mp4로 바꿔서 다시 올려 주세요.`);
+          clearChips();
+          status(`이 영상은 브라우저에서 줄일 수 없고 ${CFG.rawMaxMB}MB를 넘어서 올릴 수 없어요. mp4로 바꿔서 다시 올려 주세요.`, true);
           return;
         }
       }
-      if (!out.length) { status("강의 영상이나 PDF 파일을 올려 주세요."); return; }
+      if (!out.length) { clearChips(); status(""); status("강의 영상이나 PDF 파일을 올려 주세요.", true); return; }
 
       const total = out.reduce((s, x) => s + x.size, 0);
       const t0 = performance.now();
@@ -176,13 +237,11 @@
         status(`올리는 중… ${pct}% · ${mb(done)} / ${mb(all)}` + (left > 1 ? ` · 약 ${fmtSec(left)} 남음` : ""));
       });
       status("올리기 완료 · 분석을 시작해요…");
-      const box = document.querySelector("#ls-job textarea, #ls-job input");
-      if (!box) throw new Error("화면을 새로고침해 주세요.");
-      box.value = JSON.stringify({ paths, meta });
-      box.dispatchEvent(new Event("input", { bubbles: true }));
+      sendJob({ paths, meta, text: takeText() });
     } catch (err) {
       console.error(err);
-      status("처리 중 문제가 생겼어요: " + err.message);
+      clearChips();
+      status("처리 중 문제가 생겼어요: " + err.message, true);
     } finally {
       setBusy(false);
     }

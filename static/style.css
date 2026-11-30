@@ -17,15 +17,15 @@
 }
 
 body, gradio-app, .gradio-container { background: var(--ls-bg) !important; }
-.gradio-container { width: 100% !important; max-width: 760px !important; margin: 0 auto !important;
-  padding: 0 16px !important; font-family: var(--ls-sans) !important; color: var(--ls-ink); }
+.gradio-container { width: 100% !important; max-width: 100% !important; margin: 0 !important;
+  padding: 0 !important; font-family: var(--ls-sans) !important; color: var(--ls-ink); }
 footer, #ls-job { display: none !important; }
 .gradio-container .main, .gradio-container .wrap, .gradio-container .contain { background: transparent !important; }
 
 /* ---------- 대화 영역 ---------- */
 #chat { background: transparent !important; border: none !important; box-shadow: none !important; }
 #chat .bubble-wrap { background: transparent !important; padding: 0 !important; scrollbar-width: thin; }
-#chat .message-wrap { padding: 28px 0 24px !important; gap: 22px !important; }
+#chat .message-wrap { max-width: 760px !important; margin: 0 auto !important; padding: 32px 20px 28px !important; gap: 22px !important; }
 #chat .icon-button-wrapper, #chat .message-buttons { display: none !important; }
 
 #chat .message-row { margin: 0 !important; padding: 0 !important; }
@@ -86,12 +86,19 @@ footer, #ls-job { display: none !important; }
 /* ---------- 입력창(파일 올리기) ---------- */
 #ls-dock { padding: 4px 0 18px; background: linear-gradient(to bottom, transparent, var(--ls-bg) 30%); }
 .ls-composer { position: relative; text-align: left; background: var(--ls-card); border: 1px solid var(--ls-line);
-  border-radius: 22px; padding: 16px 16px 12px 20px; cursor: pointer; user-select: none;
+  border-radius: 22px; padding: 14px 14px 12px 18px; cursor: text;
   box-shadow: 0 1px 2px rgba(0,0,0,.03), 0 8px 28px rgba(0,0,0,.05); transition: border-color .15s, box-shadow .15s; }
 .ls-composer:hover { border-color: #cfc9bc; box-shadow: 0 1px 2px rgba(0,0,0,.04), 0 10px 32px rgba(0,0,0,.07); }
 .ls-composer:focus-visible { outline: 2px solid #b9b2a3; outline-offset: 2px; }
-.ls-composer .ls-text { font-size: 15.5px; color: var(--ls-sub); min-height: 26px; }
-.ls-composer .ls-bar { display: flex; align-items: center; gap: 10px; margin-top: 18px; }
+.ls-composer .ls-input { display: block; width: 100%; border: none !important; outline: none !important; resize: none;
+  background: transparent !important; box-shadow: none !important; padding: 4px 2px !important; margin: 0;
+  font: inherit; font-size: 15.5px; line-height: 1.6; color: var(--ls-ink); min-height: 28px; max-height: 200px; }
+.ls-composer .ls-input::placeholder { color: var(--ls-sub); opacity: 1; }
+.ls-chips-slot:empty { display: none; }
+.ls-composer .ls-hint { font-size: 15.5px; line-height: 1.6; color: var(--ls-sub); padding: 4px 2px; min-height: 28px; }
+.ls-chips-slot { margin-bottom: 8px; }
+.ls-composer .ls-bar { display: flex; align-items: center; gap: 10px; margin-top: 10px; }
+.ls-composer .ls-icon { cursor: pointer; }
 .ls-composer .ls-icon { flex: none; width: 34px; height: 34px; border-radius: 10px; display: grid; place-items: center;
   line-height: 0; padding: 0; margin: 0; box-sizing: border-box; }
 .ls-composer .ls-plus { border: 1px solid var(--ls-line); background: transparent; color: var(--ls-ink); }
@@ -104,15 +111,24 @@ footer, #ls-job { display: none !important; }
 .ls-composer .ls-go { --ls-ico: url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A//www.w3.org/2000/svg%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%222.2%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%3E%3Cpath%20d%3D%22M12%2019V5M5%2012l7-7%207%207%22/%3E%3C/svg%3E"); }
 
 .ls-status:empty { display: none; }
-.ls-status { margin-top: 10px; font-size: 13px; color: var(--ls-sub); display: flex; align-items: center; gap: 8px; }
-.ls-status::before { content: ""; width: 12px; height: 12px; border-radius: 50%; border: 2px solid var(--ls-line);
-  border-top-color: var(--ls-ink); animation: ls-spin .8s linear infinite; flex: none; }
+.ls-status { margin-top: 10px; font-size: 13.5px; color: var(--ls-ink); display: flex; align-items: center; gap: 10px; }
+.ls-status::before { content: ""; width: 16px; height: 16px; border-radius: 50%; box-sizing: border-box;
+  border-width: 2.2px !important; border-style: solid !important; border-color: var(--ls-line) !important;
+  border-top-color: var(--ls-ink) !important; animation: ls-spin .7s linear infinite; flex: none; }
+.ls-status.err { color: #b3402c; }
+.ls-status.err::before { display: none; }
 @keyframes ls-spin { to { transform: rotate(360deg); } }
 
-/* 처리 중 */
-.ls-composer[data-state="busy"], .ls-composer.compressing { cursor: default; }
-.ls-composer[data-state="busy"] .ls-go, .ls-composer.compressing .ls-go { opacity: .35; }
-.ls-composer[data-state="busy"]:hover { border-color: var(--ls-line); }
+/* 처리 중: 보내기 버튼이 돌아가는 원으로 바뀐다 */
+.ls-composer[data-state="busy"] .ls-go, .ls-composer.compressing .ls-go { background: transparent; cursor: default; }
+.ls-composer[data-state="busy"] .ls-go::before, .ls-composer.compressing .ls-go::before {
+  -webkit-mask: none; mask: none; background: transparent; width: 22px; height: 22px; border-radius: 50%; box-sizing: border-box;
+  border-width: 2.5px !important; border-style: solid !important; border-color: var(--ls-line) !important;
+  border-top-color: var(--ls-ink) !important; animation: ls-spin .7s linear infinite; }
+.ls-composer[data-state="busy"] .ls-plus, .ls-composer.compressing .ls-plus { opacity: .4; cursor: default; }
+/* 고른 파일 칩이 살짝 반짝이며 처리 중임을 보여준다 */
+.ls-composer.compressing .ls-chip { animation: ls-pulse 1.4s ease-in-out infinite; }
+@keyframes ls-pulse { 50% { opacity: .55; } }
 .ls-dock-foot { text-align: center; font-size: 12px; color: var(--ls-sub); margin-top: 10px; }
 
 /* 끌어다 놓기 */
@@ -131,7 +147,7 @@ body.ls-drag::after { content: "여기에 놓으면 바로 정리를 시작해�
 #chat .bot .prose ul { list-style: disc !important; }
 #chat .bot .prose ol { list-style: decimal !important; }
 /* 한국어는 단어 단위로 줄바꿈 */
-.ls-welcome h1, .ls-welcome .ls-foot, .ls-composer .ls-text, #chat .prose { word-break: keep-all; overflow-wrap: anywhere; }
+.ls-welcome h1, .ls-welcome .ls-foot, #chat .prose { word-break: keep-all; overflow-wrap: break-word; }
 
 /* 고른 파일을 바로 보여주는 칩 */
 .ls-chips { display: flex; flex-wrap: wrap; gap: 6px; }
@@ -139,3 +155,24 @@ body.ls-drag::after { content: "여기에 놓으면 바로 정리를 시작해�
   background: var(--ls-user); color: var(--ls-ink); font-size: 13.5px; line-height: 1.3; }
 .ls-chip b { font-size: 11.5px; font-weight: 600; color: var(--ls-sub); }
 .ls-chip i { font-style: normal; font-size: 12px; color: var(--ls-sub); }
+
+/* 아래 입력창은 가운데 760px */
+#ls-dock { max-width: 760px; margin: 0 auto !important; padding: 4px 20px 16px !important; width: 100%; }
+/* 스크롤: 화면 오른쪽 끝의 얇은 막대 */
+#chat .bubble-wrap { scrollbar-width: thin; scrollbar-color: rgba(60,55,45,.22) transparent; }
+#chat .bubble-wrap::-webkit-scrollbar { width: 8px; }
+#chat .bubble-wrap::-webkit-scrollbar-thumb { background: rgba(60,55,45,.22); border-radius: 8px; border: 2px solid var(--ls-bg); }
+#chat .bubble-wrap::-webkit-scrollbar-track { background: transparent; }
+/* 맨 아래로 버튼: 작은 흰 원 */
+#chat .scroll-down-button-container { bottom: 14px !important; }
+#chat .scroll-down-button-container button, #chat button.scroll-down-button {
+  width: 34px !important; height: 34px !important; border-radius: 50% !important; background: var(--ls-card) !important;
+  border: 1px solid var(--ls-line) !important; box-shadow: 0 2px 10px rgba(0,0,0,.08) !important; color: var(--ls-ink) !important; }
+
+/* Gradio 기본 로딩 막대·타이머 숨김 (자체 진행 표시를 씀) */
+#ls-dock .wrap, #ls-dock .eta-bar, #ls-dock .progress-text, .eta-bar, .progress-level { display: none !important; }
+
+/* 사용자 말풍선: 내용만큼 넓게, 최대 560px */
+#chat .message-row.user-row { width: 100% !important; max-width: 100% !important; justify-content: flex-end !important; }
+#chat .user-row .flex-wrap { width: 100% !important; justify-content: flex-end !important; }
+#chat .user { width: auto !important; max-width: min(560px, 85%) !important; }

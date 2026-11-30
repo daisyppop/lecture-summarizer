@@ -17,6 +17,7 @@ from pathlib import Path
 import gradio as gr
 
 from lecture_summarizer import limits
+from lecture_summarizer.chat import answer
 from lecture_summarizer.config import get_settings
 from lecture_summarizer.media import get_duration
 from lecture_summarizer.pipeline import run
@@ -32,13 +33,16 @@ ICON_PLUS = ""
 ICON_UP = ""
 
 
-def composer(busy: bool = False) -> str:
-    """파일 올리기 입력창. 클릭·끌어다 놓기·영상 줄이기는 static/client.js 가 맡는다."""
-    text = "정리하는 중이에요. 잠시만 기다려 주세요" if busy else "강의 영상이나 PDF를 끌어다 놓거나, 눌러서 선택하세요"
-    return (f'<div class="ls-composer ls-pick" role="button" tabindex="0" data-state="{"busy" if busy else "ready"}">'
-            f'<div class="ls-text">{text}</div>'
-            f'<div class="ls-bar"><div class="ls-icon ls-plus">{ICON_PLUS}</div>'
-            f'<div class="ls-types">영상 · PDF · 최대 5시간</div><div class="ls-icon ls-go">{ICON_UP}</div></div>'
+def composer(busy: bool = False, welcome: bool = False) -> str:
+    """입력창: 질문 입력 + 파일 올리기(+). 클릭·전송·끌어다 놓기·영상 줄이기는 static/client.js 가 맡는다."""
+    hint = ("강의 영상이나 PDF를 올려 주세요. 원하는 정리 방향을 적어도 돼요"
+            if welcome else "정리한 강의에 대해 물어보세요")
+    return (f'<div class="ls-composer" data-state="{"busy" if busy else "ready"}">'
+            f'<div class="ls-chips-slot"></div>'
+            f'<div class="ls-hint">{hint}</div>'  # client.js 가 글 입력칸으로 바꾼다(첫 화면 HTML은 입력칸이 지워져서)
+            f'<div class="ls-bar"><div class="ls-icon ls-plus ls-pick" role="button" tabindex="0" title="영상·PDF 올리기"></div>'
+            f'<div class="ls-types">영상 · PDF · 최대 5시간</div>'
+            f'<div class="ls-icon ls-go" role="button" tabindex="0" title="보내기"></div></div>'
             '<div class="ls-status"></div></div>')
 
 
@@ -46,8 +50,8 @@ def dock_html(busy: bool = False) -> str:
     return composer(busy) + '<div class="ls-dock-foot">AI가 만든 정리본은 틀릴 수 있어요. 중요한 내용은 강의자료로 확인하세요.</div>'
 
 
-WELCOME = (f'<div class="ls-welcome">{ICON_MARK}<h1>어떤 강의를 정리해 드릴까요?</h1>{composer()}'
-           '<div class="ls-foot">영상과 PDF를 함께 올리면 슬라이드 페이지까지 연결해서 정리해요 · 큰 영상은 자동으로 줄여서 분석해요</div></div>')
+WELCOME = (f'<div class="ls-welcome">{ICON_MARK}<h1>어떤 강의를 정리해 드릴까요?</h1>{composer(welcome=True)}'
+           '<div class="ls-foot">영상과 PDF를 함께 올리면 슬라이드 페이지까지 연결해서 정리해요 · 정리한 뒤에는 내용에 대해 물어볼 수 있어요</div></div>')
 
 THEME = gr.themes.Base(
     primary_hue=gr.themes.colors.stone,
@@ -102,14 +106,55 @@ def _describe(meta: dict, paths: list[str]) -> list[str]:
     return lines
 
 
-def process(job: str, history: list, request: gr.Request):
-    """브라우저(client.js)가 올린 파일 경로와 설명(meta)을 받아 정리한다.
-    경로는 이 서버의 업로드 기록(demo.upload_file_set)에 있는 것만 받는다(다른 파일 읽기 방지)."""
+def handle(job: str, history: list, lectures: list, request: gr.Request):
+    """client.js 가 보낸 일을 처리한다: 파일 정리({'paths': ...}) 또는 질문({'chat': ...})."""
     try:
         data = json.loads(job or "{}")
     except json.JSONDecodeError:
-        data = {}
+        return
+    if data.get("chat"):
+        yield from chat(str(data["chat"])[:4000], history, lectures, request)
+    elif data.get("paths"):
+        yield from process(data, history, lectures, request)
+
+
+def chat(question: str, history: list, lectures: list, request: gr.Request):
+    """분석한 강의 자료를 근거로 답한다(글자가 흘러나오듯 표시)."""
+    history = history + [{"role": "user", "content": question}]
+    busy, ready, keep = gr.HTML(dock_html(True)), gr.HTML(dock_html(False)), gr.skip()
+    if not lectures:
+        history.append({"role": "assistant", "content":
+                        "먼저 강의 영상이나 PDF를 올려 주세요. 정리한 내용을 바탕으로 답해 드릴게요."})
+        yield history, ready, keep
+        return
+    blocked = limits.try_chat(limits.client_id(request))
+    if blocked:
+        history.append({"role": "assistant", "content": blocked})
+        yield history, ready, keep
+        return
+    reply = {"role": "assistant", "content": ""}
+    history.append(reply)
+    yield history, busy, keep
+    try:
+        for piece in answer(question, history[:-2], lectures):
+            reply["content"] += piece
+            yield history, keep, keep
+        reply["content"] = _bold(reply["content"])
+    except Exception as e:
+        reply["content"] = (reply["content"] + "\n\n" if reply["content"] else "") + f"⚠️ {e}"
+    yield history, ready, keep
+
+
+def _bold(md: str) -> str:
+    # 한국어에서 '**굵게**를'처럼 조사가 붙으면 마크다운 굵게가 안 먹는 경우가 있어 HTML로 바꿔 둔다
+    return re.sub(r"\*\*([^*\n]+?)\*\*", r"<strong>\1</strong>", md)
+
+
+def process(data: dict, history: list, lectures: list, request: gr.Request):
+    """브라우저(client.js)가 올린 파일 경로와 설명(meta)을 받아 정리한다.
+    경로는 이 서버의 업로드 기록(demo.upload_file_set)에 있는 것만 받는다(다른 파일 읽기 방지)."""
     meta: dict = data.get("meta") or {}
+    request_text = str(data.get("text") or "")[:500]
     uploaded = demo.upload_file_set
     paths = [p for p in (data.get("paths") or []) if isinstance(p, str) and p in uploaded]
     if not paths:
@@ -127,14 +172,14 @@ def process(job: str, history: list, request: gr.Request):
         elif ext == ".pdf":
             pdf = pdf or p
 
-    busy, ready = gr.HTML(dock_html(True)), gr.HTML(dock_html(False))
-    desc = _describe(meta, paths)
+    busy, ready, keep = gr.HTML(dock_html(True)), gr.HTML(dock_html(False)), gr.skip()
+    desc = _describe(meta, paths) + ([f"💬 {request_text}"] if request_text else [])
     if desc:
         history = history + [{"role": "user", "content": "  \n".join(desc)}]
 
     def reply(text):
         history.append({"role": "assistant", "content": text})
-        return history, ready
+        return history, ready, keep
 
     if not (video or audio or pdf):
         yield reply("강의 영상(mp4 등)이나 PDF 파일을 올려 주세요.")
@@ -161,7 +206,7 @@ def process(job: str, history: list, request: gr.Request):
     status = {"role": "assistant", "content": "",
               "metadata": {"title": "정리하는 중...", "status": "pending"}}
     history.append(status)
-    yield history, busy
+    yield history, busy, keep
 
     title = next((Path(it["name"]).stem for it in meta.get("items", []) if it.get("kind") != "pdf"),
                  Path(video or audio or pdf).stem)
@@ -171,7 +216,7 @@ def process(job: str, history: list, request: gr.Request):
     def work():
         try:
             box["res"] = run(video_path=video, pdf_path=pdf, audio_path=audio, frames=frames,
-                             mode="auto", title=title, on_log=q.put)
+                             mode="auto", title=title, request=request_text, on_log=q.put)
         except Exception as e:  # 오류는 대화창에 보여주고 서버 로그에도 남긴다
             import traceback
             traceback.print_exc()
@@ -185,7 +230,7 @@ def process(job: str, history: list, request: gr.Request):
         lines.append(msg)
         status["content"] = "\n".join(f"- {line.strip()}" for line in lines[-30:])
         status["metadata"]["title"] = msg.strip()[:60]
-        yield history, busy
+        yield history, keep, keep
 
     if "err" in box:
         limits.release(user)  # 실패한 건 사용 횟수에서 빼준다
@@ -196,11 +241,13 @@ def process(job: str, history: list, request: gr.Request):
     else:
         res = box["res"]
         status["metadata"] = {"title": "정리 완료", "status": "done"}
-        # 한국어에서 '**굵게**를'처럼 조사가 붙으면 마크다운 굵게가 안 먹는 경우가 있어 HTML로 바꿔 둔다
-        md = re.sub(r"\*\*([^*\n]+?)\*\*", r"<strong>\1</strong>", res.summary_md)
-        history.append({"role": "assistant", "content": md})
+        history.append({"role": "assistant", "content": _bold(res.summary_md)})
         history.append({"role": "assistant", "content": {"path": str(res.zip_path)}})
-    yield history, ready
+        history.append({"role": "assistant", "content":
+                        "정리한 내용에 대해 궁금한 게 있으면 아래 입력창에 물어보세요. 예) 과제 마감이 언제야? · 3번 개념 다시 설명해줘"})
+        lectures = lectures + [{"title": title, "summary": res.summary_md, "notes": res.notes,
+                                "pdf_summary": res.pdf_summary}]
+    yield history, ready, lectures
 
 
 s_cfg = get_settings()
@@ -221,7 +268,8 @@ with gr.Blocks(title="강의 정리 도우미", fill_height=True) as demo:
     pick = gr.HTML(dock_html(False), elem_id="ls-dock")
     job = gr.Textbox(elem_id="ls-job", show_label=False, container=False, lines=1)  # client.js 가 채움(숨김)
 
-    job.change(process, [job, chatbot], [chatbot, pick])  # 매번 경로가 달라 같은 값이 반복되지 않음
+    lectures = gr.State([])  # 이 사용자가 분석한 강의들(대화 근거)
+    job.change(handle, [job, chatbot, lectures], [chatbot, pick, lectures])  # 매번 고유한 값이 들어옴
 
 
 if __name__ == "__main__":

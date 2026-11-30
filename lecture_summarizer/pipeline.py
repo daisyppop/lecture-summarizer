@@ -33,6 +33,8 @@ class Result:
     zip_path: Path
     slides: list[SlideFrame] = field(default_factory=list)
     log: list[str] = field(default_factory=list)
+    notes: str = ""            # 시간대별 상세 메모 (대화할 때 근거로 씀)
+    pdf_summary: str = ""
 
 
 def run(video_path: Optional[str] = None, pdf_path: Optional[str] = None,
@@ -82,9 +84,9 @@ def run(video_path: Optional[str] = None, pdf_path: Optional[str] = None,
             (out / "pdf_summary.md").write_text(pdf_summary, encoding="utf-8")
         ctx["pdf_summary"] = pdf_summary or "(없음)"
 
-        final = None
+        final, notes = None, ""
         if audio_path:
-            final = _analyze_sound(gem, Path(audio_path), slides, ctx, s, out, step, log)
+            final, notes = _analyze_sound(gem, Path(audio_path), slides, ctx, s, out, step, log)
 
         elif video_path:
             video = Path(video_path)
@@ -95,11 +97,13 @@ def run(video_path: Optional[str] = None, pdf_path: Optional[str] = None,
                 step(0.2, f"영상({fmt_time(duration)}, {size_mb:.0f}MB)을 통째로 분석 중...")
                 try:
                     f = gem.upload(video)
-                    with ThreadPoolExecutor(max_workers=2) as pool:
+                    with ThreadPoolExecutor(max_workers=3) as pool:
                         fut_sum = pool.submit(gem.generate, [f, prompts.SINGLE_PROMPT.format(
                             media_desc=prompts.MEDIA_DESC["video"], **ctx)], True)
                         fut_ann = pool.submit(_find_announcements, gem, [f], 0.0, log)
+                        fut_notes = pool.submit(_detail_notes, gem, [f], 0.0, duration, "video", ctx, log)
                         final = _with_announcements(fut_sum.result(), fut_ann.result())
+                        notes = fut_notes.result()
                 except Exception as e:
                     log(f"  영상 그대로 분석 실패({e}) → 소리+화면 방식으로 전환")
             if final is None:
@@ -109,7 +113,7 @@ def run(video_path: Optional[str] = None, pdf_path: Optional[str] = None,
                 step_sec = min(20.0, max(3.0, duration / 400))
                 slides = extract_keyframes(video, out / "slides", step_sec)
                 log(f"  화면 캡처 {len(slides)}장")
-                final = _analyze_sound(gem, audio, slides, ctx, s, out, step, log)
+                final, notes = _analyze_sound(gem, audio, slides, ctx, s, out, step, log)
 
         else:  # PDF만
             step(0.6, "강의자료로 정리본 작성 중...")
@@ -118,7 +122,9 @@ def run(video_path: Optional[str] = None, pdf_path: Optional[str] = None,
     finally:
         gem.cleanup()
 
-    return _save(final, slides, out, logs, step)
+    res = _save(final, slides, out, logs, step)
+    res.notes, res.pdf_summary = notes, pdf_summary
+    return res
 
 
 def _frame_parts(gem: GeminiClient, slides: list[SlideFrame], limit: int) -> list:
@@ -142,10 +148,12 @@ def _analyze_sound(gem: GeminiClient, audio: Path, slides: list[SlideFrame], ctx
         step(0.4, f"강의 {fmt_time(duration)} 분량을 한 번에 정리 중... (화면 {len(slides)}장)")
         prompt = prompts.SINGLE_PROMPT.format(media_desc=prompts.MEDIA_DESC[kind], **ctx)
         frame_parts = _frame_parts(gem, slides, s.max_frames_per_request)
-        with ThreadPoolExecutor(max_workers=2) as pool:  # 요약과 '공지·시험·과제 찾기'를 동시에
+        with ThreadPoolExecutor(max_workers=3) as pool:  # 요약 · 공지·시험·과제 찾기 · 상세 메모를 동시에
             fut_sum = pool.submit(_ask_with_sound, gem, audio, 0.0, frame_parts, prompt, s, out, log)
             fut_ann = pool.submit(_find_announcements, gem, [_upload_sound(gem, audio), *frame_parts], 0.0, log)
-            return _with_announcements(fut_sum.result(), fut_ann.result())
+            fut_notes = pool.submit(_detail_notes, gem, [_upload_sound(gem, audio), *frame_parts],
+                                    0.0, duration, kind, ctx, log)
+            return _with_announcements(fut_sum.result(), fut_ann.result()), fut_notes.result()
 
     chunks = split_audio(audio, out / "audio_chunks", chunk_sec)
     step(0.3, f"강의 {fmt_time(duration)} → {len(chunks)}개 구간으로 나눠 동시에 분석 중...")
@@ -179,7 +187,7 @@ def _analyze_sound(gem: GeminiClient, audio: Path, slides: list[SlideFrame], ctx
     step(0.9, "구간별 메모를 합쳐 최종 정리본 작성 중...")
     final = gem.generate([prompts.FINAL_PROMPT.format(
         notes="\n\n".join(notes), announcements="\n".join(announcements) or "(없음)", **ctx)])
-    return _with_announcements(final, announcements)
+    return _with_announcements(final, announcements), "\n\n".join(notes)
 
 
 def _upload_sound(gem: GeminiClient, audio: Path):
@@ -205,6 +213,18 @@ def _find_announcements(gem: GeminiClient, media: list, offset: float, log) -> l
     lines = [ln.strip() for ln in text.splitlines() if TIME_RE.match(ln)]
     log(f"  수업 중 공지·시험·과제 발언 {len(lines)}개 찾음")
     return lines
+
+
+def _detail_notes(gem: GeminiClient, media: list, start: float, end: float, kind: str,
+                  ctx: dict, log) -> str:
+    """대화할 때 근거로 쓸 시간대별 상세 메모. 실패해도 정리본은 만든다."""
+    try:
+        return gem.generate([*media, prompts.CHUNK_PROMPT.format(
+            start=fmt_time(start), end=fmt_time(end), media_desc=prompts.MEDIA_DESC[kind],
+            pdf_summary=ctx["pdf_summary"])])
+    except Exception as e:
+        log(f"  상세 메모 만들기 실패: {e}")
+        return ""
 
 
 def _with_announcements(final: str, lines: list[str]) -> str:
