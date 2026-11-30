@@ -160,6 +160,7 @@ def process(data: dict, history: list, lectures: list, request: gr.Request):
     """브라우저(client.js)가 올린 파일 경로와 설명(meta)을 받아 정리한다.
     경로는 이 서버의 업로드 기록(demo.upload_file_set)에 있는 것만 받는다(다른 파일 읽기 방지)."""
     meta: dict = data.get("meta") or {}
+    print("받은 파일:", json.dumps(meta, ensure_ascii=False)[:600], flush=True)  # 브라우저에서 줄이기 실패 원인 확인용
     request_text = str(data.get("text") or "")[:500]
     uploaded = demo.upload_file_set
     paths = [p for p in (data.get("paths") or []) if isinstance(p, str) and p in uploaded]

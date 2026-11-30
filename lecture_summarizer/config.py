@@ -36,7 +36,7 @@ def get_settings() -> Settings:
         max_retries=int(os.getenv("MAX_RETRIES", "5")),
         whisper_model=os.getenv("WHISPER_MODEL", "openai/whisper-small"),
         max_frames_per_request=int(os.getenv("MAX_FRAMES_PER_REQUEST", "80")),
-        parallel_requests=int(os.getenv("PARALLEL_REQUESTS", "3")),
+        parallel_requests=int(os.getenv("PARALLEL_REQUESTS", "6")),
         output_dir=os.getenv("OUTPUT_DIR", "outputs"),
         enable_transcript=os.getenv("ENABLE_TRANSCRIPT", "1") == "1",
     )

@@ -85,9 +85,10 @@ def run(video_path: Optional[str] = None, pdf_path: Optional[str] = None,
     record, keypoints = "", []
 
     try:
-        with ThreadPoolExecutor(max_workers=1) as pdf_pool:
+        with ThreadPoolExecutor(max_workers=2) as bg_pool:
             # PDF 요약은 영상 분석과 동시에 진행한다 (영상 분석은 페이지 목록만 있으면 된다)
-            fut_pdf = pdf_pool.submit(_pdf_summary, gem, pdf_path, log) if pdf_path else None
+            fut_pdf = bg_pool.submit(_pdf_summary, gem, pdf_path, log) if pdf_path else None
+            frames_future = None
             if pdf_path:
                 log(f"PDF {len(pdf_pages)}쪽 읽음")
 
@@ -106,16 +107,20 @@ def run(video_path: Optional[str] = None, pdf_path: Optional[str] = None,
                     except Exception as e:
                         log(f"  영상 그대로 올리기 실패({e}) → 소리+화면 방식으로 전환")
                 if not segments:
-                    step(0.15, f"영상({fmt_time(duration)}, {size_mb:.0f}MB)에서 소리·화면 추출 중...")
+                    step(0.15, f"영상({fmt_time(duration)}, {size_mb:.0f}MB)에서 소리 추출 중...")
                     audio = extract_audio_fast(video, out / "audio")
-                    log(f"  소리 {audio.stat().st_size / 1048576:.1f}MB")
-                    slides = extract_keyframes(video, out / "slides", min(20.0, max(3.0, duration / 400)))
-                    log(f"  화면 캡처 {len(slides)}장")
-                    segments = _sound_segments(gem, audio, slides, s, out, step)
+                    log(f"  소리 {audio.stat().st_size / 1048576:.1f}MB · 화면 캡처는 받아쓰기와 동시에 진행")
+                    # 화면 추출(약한 서버에서 몇 분 걸림)을 기다리지 않고 소리 분석을 바로 시작한다
+                    frames_future = bg_pool.submit(_keyframes_logged, video, out / "slides",
+                                                   min(20.0, max(3.0, duration / 400)), log)
+                    segments = _sound_segments(gem, audio, [], s, out, step)
 
             groq_notes = ""
             if segments:
-                record, keypoints, need_groq = _analyze_segments(gem, segments, page_index, s, out, step, log)
+                record, keypoints, need_groq = _analyze_segments(gem, segments, page_index, s, out, step, log,
+                                                                 frames_future)
+                if frames_future is not None:
+                    slides = frames_future.result()
                 if need_groq:  # Gemini 사용량이 바닥나서 교수님 언급을 못 찾은 경우
                     step(0.85, "Gemini 사용량이 부족해 Groq로 교수님 언급을 찾는 중...")
                     groq_notes, keypoints = _groq_map(record, log)
@@ -193,6 +198,12 @@ def _page_index(pages: list[str]) -> str:
     return "\n".join(lines)[:20_000]
 
 
+def _keyframes_logged(video: Path, out_dir: Path, step_sec: float, log):
+    slides = extract_keyframes(video, out_dir, step_sec)
+    log(f"  화면 캡처 {len(slides)}장")
+    return slides
+
+
 def _pdf_summary(gem: GeminiClient, pdf_path: str, log) -> str:
     try:
         return gem.generate([gem.upload(pdf_path), prompts.PDF_PROMPT])
@@ -206,11 +217,15 @@ def _sound_segments(gem: GeminiClient, audio: Path, slides: list[SlideFrame], s:
     """소리를 구간으로 나눈다(재인코딩 없음). 짧으면 한 구간."""
     duration = get_duration(audio)
     chunk_sec = s.chunk_minutes * 60
-    if duration <= chunk_sec * 1.25:
+    if groq.enabled() and duration:  # 다시 인코딩하지 않고 Groq(25MB 한도)에 보낼 수 있는 길이로
+        bytes_per_sec = audio.stat().st_size / duration
+        chunk_sec = min(chunk_sec, 22 * 1048576 / bytes_per_sec)
+    if duration <= chunk_sec * 1.25 and (not groq.enabled() or audio.stat().st_size < 24 * 1048576):
         parts = [(audio, 0.0, duration)]
     else:
         parts = [(c.path, c.start, c.end) for c in split_audio(audio, out / "audio_chunks", chunk_sec)]
-    step(0.2, f"강의 {fmt_time(duration)}를 {len(parts)}개 구간으로 나눠 동시에 듣는 중... (화면 {len(slides)}장)")
+    shown = f" (화면 {len(slides)}장)" if slides else ""
+    step(0.2, f"강의 {fmt_time(duration)}를 {len(parts)}개 구간으로 나눠 동시에 듣는 중...{shown}")
     segs = []
     for i, (path, a, b) in enumerate(parts):
         in_range = [sl for sl in slides if a <= sl.time < b]
@@ -219,22 +234,34 @@ def _sound_segments(gem: GeminiClient, audio: Path, slides: list[SlideFrame], s:
 
 
 def _analyze_segments(gem: GeminiClient, segs: list[Segment], pages: str, s: Settings,
-                      out: Path, step, log) -> tuple[str, list[str], bool]:
-    """구간마다 수업 기록과 교수님이 짚어준 것을 동시에 요청한다."""
+                      out: Path, step, log, frames_future=None) -> tuple[str, list[str], bool]:
+    """구간마다 수업 기록과 교수님이 짚어준 것을 동시에 요청한다.
+    frames_future: 서버에서 화면을 추출 중이면 그 작업(끝나는 대로 구간에 붙인다)."""
     done = [0]
+
+    def frames_for(seg: Segment) -> list:
+        if frames_future is not None:
+            try:
+                every = frames_future.result()
+            except Exception as e:
+                log(f"  화면 추출 실패: {e}")
+                every = []
+            seg.frames = [sl for sl in every if seg.start <= sl.time < seg.end]
+            seg.kind = "compressed" if seg.frames else "audio"
+        return _frame_parts(gem, seg.frames, s.max_frames_per_request, seg.start)
 
     def work(seg: Segment):
         label = f"구간 {seg.index + 1}/{len(segs)} ({fmt_time(seg.start)}~{fmt_time(seg.end)})"
-        frame_parts = _frame_parts(gem, seg.frames, s.max_frames_per_request, seg.start)
         if groq.enabled() and seg.sound:
             try:
-                rec, keys = _groq_segment(gem, seg, frame_parts, pages, out, log)
+                rec, keys = _groq_segment(gem, seg, lambda: frames_for(seg), pages, out, log)
                 done[0] += 1
                 n = "?" if keys is None else len(keys)
                 step(0.2 + 0.65 * done[0] / len(segs), f"  {label} 완료 · 교수님 언급 {n}개")
                 return rec, keys
             except Exception as e:
                 log(f"  {label} Groq 받아쓰기 실패({e}) → Gemini가 직접 듣기")
+        frame_parts = frames_for(seg)
         try:
             media = [seg.file or _upload_sound(gem, seg.sound), *frame_parts]
         except Exception as e:
@@ -261,11 +288,12 @@ def _analyze_segments(gem: GeminiClient, segs: list[Segment], pages: str, s: Set
             [k for _, ks in results for k in (ks or [])], need_groq)
 
 
-def _groq_segment(gem: GeminiClient, seg: Segment, frame_parts: list, pages: str, out: Path, log):
+def _groq_segment(gem: GeminiClient, seg: Segment, get_frame_parts, pages: str, out: Path, log):
     """Groq Whisper로 받아 적고, Gemini는 화면 설명과 교수님 언급 찾기(글만)만 한다.
     교수님 언급을 Gemini로 못 찾으면 None을 돌려 나중에 Groq로 찾게 한다."""
     speech = speech_file(seg.sound, out / "speech" / f"s{seg.index:02d}.ogg")
     lines = groq.to_lines(groq.GroqClient(log).transcribe(speech), seg.start, fmt_time)
+    frame_parts = get_frame_parts()  # 받아쓰는 동안 화면 추출이 끝나 있으면 바로, 아니면 여기서 기다린다
     if frame_parts:
         try:
             text = gem.generate([*frame_parts, prompts.SCREEN_PROMPT.format(pages=pages)])

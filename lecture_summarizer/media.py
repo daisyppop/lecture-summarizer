@@ -96,10 +96,26 @@ def extract_audio(video: str | Path, out_path: Path, wav: bool = False) -> Path:
     return out_path
 
 
+GROQ_MAX_MB = 24  # Groq 무료 등급 파일 한도 25MB
+
+
 def speech_file(src: str | Path, out_path: Path) -> Path:
-    """받아쓰기 전용으로 아주 작게 줄인다: 16kHz 모노 Opus 24kbps (15분 ≈ 2.7MB, Groq 25MB 한도 안)."""
+    """받아쓰기(Groq)용 파일을 만든다. 무료 서버는 CPU가 매우 약해서 다시 인코딩하면 몇 분씩 걸리므로,
+    25MB 안이면 소리를 그대로 m4a 상자에만 옮겨 담는다(재인코딩 없음, 1~2초).
+    너무 클 때만 16kHz 모노 Opus로 줄인다."""
+    src = Path(src)
     out_path.parent.mkdir(parents=True, exist_ok=True)
-    fmt = ["-f", "aac"] if Path(src).suffix.lower() == ".aac" else []
+    size_mb = src.stat().st_size / 1048576
+    fmt = ["-f", "aac"] if src.suffix.lower() == ".aac" else []
+    if size_mb <= GROQ_MAX_MB:
+        if src.suffix.lower() in (".mp3", ".m4a", ".wav", ".ogg", ".flac", ".webm"):
+            return src
+        dst = out_path.with_suffix(".m4a")
+        try:
+            _run(["-y", *fmt, "-i", str(src), "-vn", "-c:a", "copy", "-movflags", "+faststart", str(dst)])
+            return dst
+        except RuntimeError:
+            pass
     _run(["-y", *fmt, "-i", str(src), "-vn", "-ac", "1", "-ar", "16000", "-c:a", "libopus", "-b:a", "24k",
           "-application", "voip", str(out_path)])
     return out_path

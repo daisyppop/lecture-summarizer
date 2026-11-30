@@ -224,7 +224,8 @@
         } else if (f.size <= CFG.rawMaxMB * 1048576) {
           console.warn("소리 추출 실패 → 원본 업로드", a.reason);
           out.push(f);
-          meta.items.push({ kind: "video", name: f.name, size: f.size, duration: dur, mode: "raw" });
+          meta.items.push({ kind: "video", name: f.name, size: f.size, duration: dur, mode: "raw",
+                            reason: String(a.reason || (a.value ? "" : "empty")).slice(0, 200) });
         } else {
           clearChips();
           status(`이 영상은 브라우저에서 줄일 수 없고 ${CFG.rawMaxMB}MB를 넘어서 올릴 수 없어요. mp4로 바꿔서 다시 올려 주세요.`, true);
@@ -296,26 +297,28 @@
       if (!window.MP4Box) return reject(new Error("mp4box not loaded"));
       const mp4 = window.MP4Box.createFile();
       const parts = [];
-      let cfg = null, total = 0, got = 0, finished = false;
+      let cfg = null, total = 0, got = 0, finished = false, isMp3 = false;
 
       const finish = () => {
         if (finished) return;
         finished = true;
         if (!got) return reject(new Error("no audio samples"));
-        resolve(new File(parts, stem(f.name) + ".aac", { type: "audio/aac" }));
+        resolve(isMp3 ? new File(parts, stem(f.name) + ".mp3", { type: "audio/mpeg" })
+                      : new File(parts, stem(f.name) + ".aac", { type: "audio/aac" }));
       };
       mp4.onError = (m, msg) => { if (!finished) { finished = true; reject(new Error(msg || m)); } };
       mp4.onReady = (info) => {
         const t = (info.audioTracks || [])[0];
         if (!t) { finished = true; return reject(new Error("no audio track")); }
-        if (!/^mp4a\.40/.test(t.codec)) { finished = true; return reject(new Error("not AAC: " + t.codec)); }
-        cfg = adtsConfig(mp4, t);
+        isMp3 = /^mp4a\.(6b|69)|^mp3/i.test(t.codec);
+        if (!isMp3 && !/^mp4a\.40/.test(t.codec)) { finished = true; return reject(new Error("not AAC: " + t.codec)); }
+        if (!isMp3) cfg = adtsConfig(mp4, t);
         total = t.nb_samples;
         mp4.setExtractionOptions(t.id, null, { nbSamples: 4000 });
         mp4.start();
       };
       mp4.onSamples = (id, user, samples) => {
-        for (const s of samples) { parts.push(adtsHeader(cfg, s.size), s.data); }
+        for (const s of samples) { if (isMp3) parts.push(s.data); else parts.push(adtsHeader(cfg, s.size), s.data); }
         got += samples.length;
         mp4.releaseUsedSamples(id, got);
         if (total) onProgress(Math.min(got / total, 1));
