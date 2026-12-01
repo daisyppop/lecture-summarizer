@@ -66,15 +66,7 @@ flowchart LR
 
 ## Results
 
-Measured on a real 78-minute lecture recording (MPEG-TS, 659 MB).
-
-| | Before | After |
-|---|---|---|
-| Upload size | 659 MB (original file) | about 12 MB (audio) + screenshots |
-| Server processing | about 4 min 30 s | about 30 s |
-
-개선 전에는 서버의 화면 추출과 음성 재인코딩이 대부분의 시간을 차지했습니다. 두 단계를 브라우저로 옮겨 서버에서 제거했습니다.
-After 수치는 검증(4단계)과 제출 파일 생성(5단계)을 추가하기 전에 측정한 값이며, 두 단계를 포함하면 수십 초가 더 걸립니다.
+![Performance on a 78-minute lecture](docs/results.png)
 
 ## Tech Stack
 
