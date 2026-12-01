@@ -327,7 +327,8 @@ HEAD = (
 with gr.Blocks(title="강의 정리 도우미", fill_height=True) as demo:
     chatbot = gr.Chatbot(elem_id="chat", show_label=False, container=False,
                          placeholder=WELCOME, scale=1, buttons=[],
-                         allow_file_downloads=True)
+                         allow_file_downloads=True,
+                         autoscroll=False)  # 스크롤은 client.js 가 클로드처럼 처리(아래를 보고 있을 때만 따라감)
     pick = gr.HTML(dock_html(False), elem_id="ls-dock")
     job = gr.Textbox(elem_id="ls-job", show_label=False, container=False, lines=1)  # client.js 가 채움(숨김)
 

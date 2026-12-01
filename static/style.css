@@ -213,3 +213,29 @@ body.ls-drag::after { content: "여기에 놓으면 바로 정리를 시작해�
 /* Gradio 진행 표시 막(시간 "0.7s", 흰 스크롤바)은 어디에도 띄우지 않는다 */
 #chat > .wrap, #chat .wrap.translucent, #chat .wrap.generating, #chat .wrap.default,
 .progress-text, .timer, .eta-bar, .progress-level, .meta-text, .meta-text-center { display: none !important; }
+
+/* 올릴 파일: 빼기 버튼 */
+.ls-chip-x { margin-left: 2px; width: 18px; height: 18px; display: inline-grid; place-items: center; border-radius: 50%;
+  font-size: 10px; color: var(--ls-sub); cursor: pointer; }
+.ls-chip-x:hover { background: rgba(0,0,0,.08); color: var(--ls-ink); }
+.dark .ls-chip-x:hover { background: rgba(255,255,255,.12); }
+.ls-composer.compressing .ls-chip-x { display: none; }
+/* 안내만 하는 상태 문구(돌아가는 원 없음) */
+.ls-status.note { color: var(--ls-sub); font-weight: 400; font-size: 13px; }
+.ls-status.note::before { display: none; }
+#ls-dock .ls-composer .ls-status.note { position: static; margin: 6px 0 2px; background: none; }
+#ls-dock .ls-composer:has(.ls-status.note) .ls-types { visibility: visible; }
+/* 파일을 담았으면 올리기 버튼을 진하게 */
+.ls-composer.has-files .ls-go { opacity: 1 !important; background: var(--ls-ink) !important; }
+
+/* Gradio 기본 '아래로' 버튼 대신, 새 답변이 오면 입력창 위에 작은 버튼을 띄운다(클로드처럼) */
+.scroll-down-button-container { display: none !important; }
+#ls-new { position: fixed; left: 50%; bottom: 150px; transform: translate(-50%, 12px); opacity: 0; pointer-events: none;
+  display: inline-flex; align-items: center; gap: 6px; padding: 7px 14px 7px 11px; border-radius: 999px;
+  border: 1px solid var(--ls-line); background: var(--ls-card); color: var(--ls-ink); font: 500 13px/1 inherit;
+  box-shadow: 0 6px 18px rgba(0,0,0,.12); cursor: pointer; z-index: 50; transition: opacity .18s, transform .18s; }
+#ls-new.on { opacity: 1; transform: translate(-50%, 0); pointer-events: auto; }
+#ls-new .ls-new-arrow { width: 14px; height: 14px; background: currentColor;
+  -webkit-mask: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'><path d='M12 5v14M6 13l6 6 6-6'/></svg>") center/contain no-repeat;
+          mask: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'><path d='M12 5v14M6 13l6 6 6-6'/></svg>") center/contain no-repeat; }
+body:has(#chat .placeholder) #ls-new { display: none; }

@@ -112,8 +112,10 @@ class GeminiClient:
     def image_part(path: str | Path) -> types.Part:
         return types.Part.from_bytes(data=Path(path).read_bytes(), mime_type="image/jpeg")
 
-    def generate(self, contents: list, low_res_media: bool = False) -> str:
-        """low_res_media=True면 영상 프레임을 저해상도로 처리해 토큰을 아낀다."""
+    def generate(self, contents: list, low_res_media: bool = False, models: list[str] | None = None) -> str:
+        """low_res_media=True면 영상 프레임을 저해상도로 처리해 토큰을 아낀다.
+        models: 이 요청만 다른 모델 순서로 시도할 때(예: 정교한 판단은 더 좋은 모델 먼저)."""
+        order = models or self.models
         config = None
         if low_res_media:
             config = types.GenerateContentConfig(
@@ -122,7 +124,7 @@ class GeminiClient:
         delay = 15
         last_error: Exception | None = None
         for attempt in range(1, self.s.max_retries + 1):
-            models = available_models(self.models)
+            models = available_models(order)
             if not models:
                 raise QuotaExhausted("Gemini 오늘 사용량을 모두 썼어요.")
             for model in models:
@@ -147,7 +149,7 @@ class GeminiClient:
                         raise
                     self.log(f"  {model} 응답 시간 초과 → 다른 모델로 시도")
                     last_error = e
-            if not available_models(self.models):
+            if not available_models(order):
                 raise QuotaExhausted(f"Gemini 오늘 사용량을 모두 썼어요. ({last_error})")
             if attempt < self.s.max_retries:
                 self.log(f"  모든 모델이 바빠요 → {delay}초 후 다시 시도 ({attempt}/{self.s.max_retries})")

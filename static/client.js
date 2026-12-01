@@ -20,9 +20,11 @@
   let busy = false;
 
   // 진행 중이면 돌아가는 원과 함께, 오류면 원 없이 붉은 글씨로
+  // isErr: true(빨간 오류) / "note"(돌아가는 원 없이 안내만) / false(처리 중, 원이 돈다)
   const status = (msg, isErr = false) => document.querySelectorAll(".ls-status").forEach((el) => {
     el.textContent = msg || "";
-    el.classList.toggle("err", !!isErr);
+    el.classList.toggle("err", isErr === true);
+    el.classList.toggle("note", isErr === "note");
   });
   const setBusy = (b) => {
     busy = b;
@@ -149,9 +151,19 @@
 
   function sendChat() {
     if (busy || serverBusy()) return;
+    const box = visibleInput();
+    if (box && box.value.trim()) draft = box.value;  // 입력 이벤트가 안 온 경우(자동완성 등)에도 입력칸 글을 쓴다
+    if (staged.length) {  // 고른 파일이 있으면: 보내기 버튼을 눌렀을 때 분석 시작(글은 정리 방향 요청으로)
+      const files = staged;
+      staged = [];
+      renderStaged();
+      return handle(files);
+    }
     const text = draft.trim();
-    if (!text) { const t = visibleInput(); if (t) t.focus(); return; }
+    if (!text) { if (box) box.focus(); return; }
     takeText();
+    stick = true;  // 보내면 맨 아래로 따라간다
+    scrollToBottom(true);
     sendJob({ chat: text, lectures: savedLectures() });
   }
   const openPicker = () => {
@@ -162,6 +174,8 @@
   };
 
   document.addEventListener("click", (e) => {
+    const x = e.target.closest(".ls-chip-x");
+    if (x) { staged.splice(Number(x.dataset.i), 1); renderStaged(); return; }
     if (e.target.closest(".ls-pick")) return openPicker();
     if (e.target.closest(".ls-go")) return sendChat();
     const c = e.target.closest(".ls-composer");
@@ -193,12 +207,13 @@
       h.replaceWith(t);
     });
     inputs().forEach((t) => { if (!t.value && draft) { t.value = draft; autosize(t); } });
+    if (staged.length && [...document.querySelectorAll(".ls-composer .ls-chips-slot")].some((el) => !el.innerHTML)) renderStaged();
   }
   new MutationObserver(mountInputs).observe(document.documentElement, { childList: true, subtree: true });
   document.addEventListener("DOMContentLoaded", mountInputs);
 
   document.addEventListener("change", (e) => {
-    if (e.target.id === "ls-input" && e.target.files.length) handle([...e.target.files]);
+    if (e.target.id === "ls-input" && e.target.files.length) stage([...e.target.files]);
   });
   document.addEventListener("dragover", (e) => {
     if (e.dataTransfer && [...e.dataTransfer.types].includes("Files")) {
@@ -213,8 +228,78 @@
     if (!e.dataTransfer || !e.dataTransfer.files.length) return;
     e.preventDefault();
     document.body.classList.remove("ls-drag");
-    if (!busy && !serverBusy()) handle([...e.dataTransfer.files]);
+    if (!busy && !serverBusy()) stage([...e.dataTransfer.files]);
   });
+
+  // ---------- 올릴 파일 담기(영상·소리 1개 + PDF 1개). 보내기 버튼을 눌러야 시작한다 ----------
+  let staged = [];
+  const kindOf = (f) => /\.pdf$/i.test(f.name) ? "pdf"
+    : (f.type.startsWith("audio/") || AUDIO_RE.test(f.name)) ? "audio"
+    : (f.type.startsWith("video/") || VIDEO_RE.test(f.name)) ? "video" : null;
+  const slotOf = (f) => (kindOf(f) === "pdf" ? "pdf" : "media");
+  function stage(files) {
+    let bad = 0;
+    for (const f of files) {
+      if (!kindOf(f)) { bad++; continue; }
+      staged = staged.filter((x) => slotOf(x) !== slotOf(f));  // 같은 종류는 새로 고른 것으로 바꾼다
+      staged.push(f);
+    }
+    staged.sort((a, b) => (slotOf(a) === "media" ? -1 : 1) - (slotOf(b) === "media" ? -1 : 1));
+    renderStaged();
+    if (bad) status("영상, 소리, PDF 파일만 올릴 수 있어요.", true);
+    const t = visibleInput();
+    if (t) t.focus();
+  }
+  function renderStaged() {
+    const label = { pdf: "PDF", audio: "소리", video: "영상" };
+    const html = staged.length ? `<div class="ls-chips">${staged.map((f, i) =>
+      `<span class="ls-chip"><b>${label[kindOf(f)]}</b>${esc(f.name)}<i>${mb(f.size)}</i>`
+      + `<span class="ls-chip-x" role="button" data-i="${i}" title="빼기">✕</span></span>`).join("")}</div>` : "";
+    document.querySelectorAll(".ls-composer .ls-chips-slot").forEach((el) => { el.innerHTML = html; });
+    document.querySelectorAll(".ls-composer").forEach((el) => el.classList.toggle("has-files", staged.length > 0));
+    if (!staged.length) { status(""); return; }
+    const hasMedia = staged.some((f) => slotOf(f) === "media"), hasPdf = staged.some((f) => slotOf(f) === "pdf");
+    status(hasMedia && hasPdf ? "영상과 PDF를 함께 분석해요. 올리기(↑)를 누르면 시작해요."
+      : hasMedia ? "강의자료 PDF도 같이 넣으면 슬라이드 페이지까지 맞춰 더 정확하게 정리해요. 올리기(↑)를 누르면 시작해요."
+      : "강의 영상도 같이 넣으면 교수님이 말한 시험·과제까지 찾아요. 올리기(↑)를 누르면 시작해요.", "note");
+  }
+
+  // ---------- 대화 스크롤: 맨 아래를 보고 있으면 새 글을 따라가고, 위를 보고 있으면 '새 답변' 버튼 ----------
+  let stick = true;
+  const wrap = () => document.querySelector("#chat .bubble-wrap");
+  const atBottom = (el) => el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+  function scrollToBottom(smooth) {
+    const el = wrap();
+    if (el) el.scrollTo({ top: el.scrollHeight, behavior: smooth ? "smooth" : "auto" });
+    showNew(false);
+  }
+  function showNew(on) {
+    let b = document.getElementById("ls-new");
+    if (!b) {
+      b = document.createElement("button");
+      b.id = "ls-new";
+      b.type = "button";
+      b.innerHTML = '<span class="ls-new-arrow"></span>새 답변';
+      b.addEventListener("click", () => { stick = true; scrollToBottom(true); });
+      document.body.appendChild(b);
+    }
+    if (on) {  // 입력창 바로 위에 띄운다(입력창 높이는 화면마다 달라서 매번 잰다)
+      const dock = document.getElementById("ls-dock");
+      if (dock) b.style.bottom = Math.round(innerHeight - dock.getBoundingClientRect().top + 10) + "px";
+    }
+    b.classList.toggle("on", !!on);
+  }
+  let watched = null;
+  setInterval(() => {  // 대화 영역이 새로 그려질 수 있어서 주기적으로 붙인다
+    const el = wrap();
+    if (!el || el === watched) return;
+    watched = el;
+    el.addEventListener("scroll", () => { stick = atBottom(el); if (stick) showNew(false); }, { passive: true });
+    new MutationObserver(() => {
+      if (stick) el.scrollTop = el.scrollHeight;
+      else if (el.scrollHeight - el.scrollTop - el.clientHeight > 160) showNew(true);
+    }).observe(el, { childList: true, subtree: true, characterData: true });
+  }, 500);
 
   // ---------- 메인 처리 ----------
   // 파일을 고르자마자 입력창에 '무엇을 올렸는지' 바로 보여준다(영상 확인·압축 전에)
@@ -251,6 +336,8 @@
 
   async function handle(files) {
     setBusy(true);
+    stick = true;
+    scrollToBottom(true);
     showSelected(files);
     try {
       const out = [];

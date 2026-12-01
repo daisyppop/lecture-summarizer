@@ -13,6 +13,7 @@
   2) 교수님이 짚어준 것: 시험·과제·집중·공지 발언만 정확히 찾기 (정리본 맨 위)
 그 다음 수업 기록을 바탕으로 짧은 정리본을 만든다.
 """
+import os
 import re
 import shutil
 from concurrent.futures import ThreadPoolExecutor
@@ -137,6 +138,9 @@ def run(video_path: Optional[str] = None, pdf_path: Optional[str] = None,
                 if need_groq:  # Gemini 사용량이 바닥나서 교수님 언급을 못 찾은 경우
                     step(0.85, "Gemini 사용량이 부족해 Groq로 교수님 언급을 찾는 중...")
                     groq_notes, keypoints = _groq_map(record, log)
+                elif record:
+                    step(0.82, "시험·과제·실습을 한 번 더 꼼꼼히 확인하는 중...")
+                    keypoints = _refine_keypoints(gem, record, keypoints, page_index, s, log)
             pdf_summary = fut_pdf.result() if fut_pdf else ""
 
         step(0.9, "수업 기록을 바탕으로 정리본 작성 중...")
@@ -338,7 +342,7 @@ def _fast_groq(gem: GeminiClient, segs: list[Segment], slides: list, frames_futu
 
     def find_keys_in(text: str):
         try:
-            out = gem.generate([prompts.KEYPOINT_TEXT_PROMPT.format(record=text)])
+            out = gem.generate([prompts.KEYPOINT_TEXT_PROMPT.format(record=text, pages=pages)])
             return [ln.strip() for ln in out.splitlines() if KEY_RE.match(ln)]
         except Exception as e:
             log(f"  Gemini로 교수님 언급 찾기 실패({e}) → Groq로")
@@ -346,13 +350,20 @@ def _fast_groq(gem: GeminiClient, segs: list[Segment], slides: list, frames_futu
 
     def find_keys():
         # 긴 기록을 한 번에 보내면 놓치는 발언이 많아서, 구간(약 15분)마다 나눠 동시에 찾는다
-        parts = ["\n".join(t for sec, t in voice if sg.start <= sec < sg.end) for sg in segs]
-        parts = [p for p in parts if p.strip()]
-        with ThreadPoolExecutor(max_workers=max(1, len(parts))) as kpool:
-            found = list(kpool.map(find_keys_in, parts))
+        # 구간 경계에서 말이 잘리지 않게 앞뒤 1분씩 겹쳐 보내고, 결과는 그 구간 시각만 남긴다
+        jobs = [(sg, "\n".join(t for sec, t in voice if sg.start - 60 <= sec < sg.end + 60)) for sg in segs]
+        jobs = [(sg, p) for sg, p in jobs if p.strip()]
+        with ThreadPoolExecutor(max_workers=max(1, len(jobs))) as kpool:
+            found = list(kpool.map(lambda j: find_keys_in(j[1]), jobs))
         if all(f is None for f in found):
             return None
-        return [k for f in found for k in (f or [])]
+        out = []
+        for (sg, _), f in zip(jobs, found):
+            for k in f or []:
+                t = _seconds(KEY_RE.match(k).group(1))
+                if sg.start - 1 <= t < sg.end + 1 or len(jobs) == 1:
+                    out.append(k)
+        return out
 
     batches = [slides[i:i + SCREEN_BATCH] for i in range(0, len(slides), SCREEN_BATCH)]
     with ThreadPoolExecutor(max_workers=len(batches) + 1) as pool:
@@ -369,16 +380,64 @@ def _fast_groq(gem: GeminiClient, segs: list[Segment], slides: list, frames_futu
 def _fill_screen(line: str, screen_lines: list) -> str:
     """교수님 언급의 '그때 화면' 칸이 비어 있으면 그 시각 직전의 화면 설명으로 채운다."""
     m = KEY_RE.match(line)
-    cells = [c.strip() for c in m.group(3).split("|")] + ["", "", "", ""]
+    cells = [c.strip() for c in m.group(3).split("|")]
+    cells += [""] * (6 - len(cells))
     if cells[2] and cells[2] not in "-–":
         return line
     sec = _seconds(m.group(1))
-    prior = [t for t in screen_lines if t[0] <= sec + 8 and sec - t[0] <= 240]
+    prior = [t for t in screen_lines if t[0] <= sec + 2 and sec - t[0] <= 240]
     if not prior:
         return line
     desc = prior[-1][1].split("화면:", 1)[-1].strip()
     cells[2] = desc[:140] + ("…" if len(desc) > 140 else "")
-    return f"- [{m.group(1)}] {m.group(2)} | " + " | ".join(cells[:4])
+    return f"- [{m.group(1)}] {m.group(2)} | " + " | ".join(cells)
+
+
+# 시험·과제·실습·제출과 관련된 말이 나온 곳(정교하게 다시 확인할 구간을 고를 때 씀)
+CUE_RE = re.compile(r"시험|중간고사|기말|퀴즈|쪽지|과제|숙제|제출|마감|실습|레포트|리포트|보고서|내세요|내야|올리세요|올려|"
+                    r"업로드|사이버\s*캠퍼스|이\s*캠퍼스|다음\s*주|다음\s*시간|점수|배점|출석|외우|외워|중요|꼭\s|나와요|나옵니다|"
+                    r"나온다|낼\s*거|낼게|냅니다|낸다|해\s*오|풀어\s*오|바꿔\s*보|해\s*보세요|따라\s*해|오늘\s*제출")
+
+
+def _refine_keypoints(gem: GeminiClient, record: str, keys: list[str], pages: str, s: Settings, log) -> list[str]:
+    """1차로 찾은 교수님 언급을, 관련 말이 나온 구간의 기록과 맞춰 한 번 더 확인·보완한다(더 좋은 모델 먼저).
+    시간이 조금 더 걸려도 시험·과제·실습은 빠짐없이, 정확하게."""
+    lines = [ln for ln in record.splitlines() if ln.strip()]
+    times = [(_seconds(m.group(1)) if (m := STAMP_RE.match(ln)) else None) for ln in lines]
+    marks = [t for ln, t in zip(lines, times) if t is not None and "🗣" in ln and CUE_RE.search(ln)]
+    marks += [_seconds(KEY_RE.match(k).group(1)) for k in keys]
+    if not marks:
+        return keys
+    spans = []
+    for t in sorted(marks):  # 앞뒤 75초씩, 겹치면 합친다
+        a, b = t - 75, t + 75
+        if spans and a <= spans[-1][1]:
+            spans[-1][1] = max(spans[-1][1], b)
+        else:
+            spans.append([a, b])
+    parts = []
+    for a, b in spans:
+        chunk = [ln for ln, t in zip(lines, times) if t is not None and a <= t <= b]
+        if chunk:
+            parts.append("\n".join(chunk))
+    windows = "\n…\n".join(parts)[:120_000]
+    strong = [m.strip() for m in os.getenv("KEYPOINT_MODEL", "").split(",") if m.strip()] or list(reversed(getattr(gem, "models", []))) or None
+    log(f"  시험·과제·실습 정교하게 확인 중... (근거 구간 {len(parts)}곳)")
+    pool = ThreadPoolExecutor(max_workers=1)
+    fut = pool.submit(gem.generate, [prompts.KEYPOINT_REFINE_PROMPT.format(
+        pages=pages, candidates="\n".join(keys) or "(없음)", windows=windows)], False, strong)
+    try:
+        text = fut.result(timeout=150)
+    except Exception as e:
+        log(f"  정교한 확인 건너뜀({type(e).__name__}) → 1차 결과 사용")
+        pool.shutdown(wait=False)
+        return keys
+    pool.shutdown(wait=False)
+    refined = [ln.strip() for ln in text.splitlines() if KEY_RE.match(ln)]
+    if not refined and "(없음)" not in text:
+        return keys
+    log(f"  확인 완료: {len(keys)}개 → {len(refined)}개")
+    return refined
 
 
 def _groq_segment(gem: GeminiClient, seg: Segment, get_frame_parts, pages: str, out: Path, log):
@@ -400,7 +459,7 @@ def _groq_segment(gem: GeminiClient, seg: Segment, get_frame_parts, pages: str, 
     if not record:
         return f"[{fmt_time(seg.start)}] (말소리가 없는 구간)", []
     try:
-        text = gem.generate([prompts.KEYPOINT_TEXT_PROMPT.format(record=record)])
+        text = gem.generate([prompts.KEYPOINT_TEXT_PROMPT.format(record=record, pages=pages)])
         keys = [ln.strip() for ln in text.splitlines() if KEY_RE.match(ln)]
     except Exception as e:
         log(f"  Gemini로 교수님 언급 찾기 실패({e}) → 나중에 Groq로")
@@ -443,7 +502,7 @@ def _record(gem: GeminiClient, media: list, seg: Segment, prompt: str, low: bool
         return transcribe(wav, s.whisper_model, offset=0)
 
 
-KEY_RE = re.compile(r"^\s*[-*]?\s*\[(\d{1,2}:\d{2}(?::\d{2})?)\]\s*\**\s*(시험|과제|집중|강조|공지)\s*\**\s*\|(.*)$")
+KEY_RE = re.compile(r"^\s*[-*]?\s*\[(\d{1,2}:\d{2}(?::\d{2})?)\]\s*\**\s*(시험|과제|실습|집중|강조|공지)\s*\**\s*\|(.*)$")
 STAMP_RE = re.compile(r"\[(\d{1,2}:\d{2}(?::\d{2})?)\]")
 
 
@@ -484,7 +543,7 @@ def _upload_sound(gem: GeminiClient, audio: Path):
 
 
 CATEGORIES = [("시험", "📝 시험 · 문제 출제"), ("과제", "✏️ 과제 · 해 올 것"),
-              ("집중", "👀 집중해서 볼 곳"), ("공지", "📢 공지")]
+              ("실습", "🧪 실습 · 수업 중 해 볼 것"), ("집중", "👀 집중해서 볼 곳"), ("공지", "📢 공지")]
 
 
 def _clip(text: str, n: int) -> str:
@@ -495,7 +554,7 @@ def _clip(text: str, n: int) -> str:
     return cut + ("…」" if text.startswith("「") and not cut.endswith("」") else "…")
 
 
-def frame_at(frames: list, sec: float, before: float = 240, after: float = 8):
+def frame_at(frames: list, sec: float, before: float = 240, after: float = 2):
     """sec 시각에 화면에 떠 있던 캡처(그 직전에 바뀐 화면)를 고른다."""
     best = None
     for t, path in frames:
@@ -512,21 +571,25 @@ def _with_keypoints(final: str, lines: list[str], slides: Optional[list] = None)
     seen: set[str] = set()
     for ln in sorted(lines, key=lambda x: _seconds(KEY_RE.match(x).group(1))):
         stamp, cat, rest = KEY_RE.match(ln).groups()
-        cells = [c.strip() for c in rest.split("|")] + ["", "", "", ""]
-        point, quote, screen, todo = (c.replace("`", "") for c in cells[:4])  # 코드 표시(`)는 보기 흉해서 뺀다
+        cells = [c.strip() for c in rest.split("|")] + [""] * 6
+        point, quote, screen, todo, due, how = (c.replace("`", "") for c in cells[:6])  # 코드 표시(`)는 보기 흉해서 뺀다
         quote = _clip(quote, 150)
         screen = _clip(screen, 130)
         key = re.sub(r"\W", "", point)
         if not point or key in seen:
             continue
         seen.add(key)
+        has = lambda v: v and v not in ("-", "–", "없음")
         item = [f"- **[{stamp}] {point}**"]
-        if quote and quote not in "-–":
-            item.append(f"  - 🗣 {quote}")
-        if screen and screen not in "-–":
-            item.append(f"  - 🖥 그때 화면: {screen}")
-        if todo and todo not in "-–":
+        when = " · ".join(x for x in (f"📅 마감·일정: {due}" if has(due) else "", f"📤 제출: {how}" if has(how) else "") if x)
+        if when:
+            item.append(f"  - {when}")
+        if has(todo):
             item.append(f"  - 👉 {todo}")
+        if has(quote):
+            item.append(f"  - 🗣 {quote}")
+        if has(screen):
+            item.append(f"  - 🖥 그때 화면: {screen}")
         shot = frame_at(frames, _seconds(stamp))
         if shot:
             item.append(f"\n  ![{stamp} 화면](slides/{shot[1]})")
