@@ -69,7 +69,19 @@
     t.style.overflowY = h > 200 ? "auto" : "hidden";
   };
 
+  // 학생 정보(이니셜·이름·학번): 글에 쓰면 기억해 두고, 제출 파일 만들 때 같이 보낸다
+  const profile = () => { try { return JSON.parse(localStorage.getItem("ls_profile") || "{}"); } catch (e) { return {}; } };
+  function rememberProfile(text) {
+    const p = profile();
+    const pick = (re, k) => { const m = (text || "").match(re); if (m) p[k] = m[1]; };
+    pick(/이니셜\s*[:은는=]?\s*([A-Za-z][A-Za-z0-9_]{1,15})/, "initials");
+    pick(/이름\s*[:은는=]?\s*([가-힣]{2,5})/, "name");
+    pick(/학번\s*[:은는=]?\s*(\d{6,12})/, "sid");
+    try { localStorage.setItem("ls_profile", JSON.stringify(p)); } catch (e) { /* 무시 */ }
+    return p;
+  }
   function sendJob(obj) {
+    obj.profile = rememberProfile(obj.chat || obj.text || "");
     const box = document.querySelector("#ls-job textarea, #ls-job input");
     if (!box) throw new Error("화면을 새로고침해 주세요.");
     box.value = JSON.stringify(Object.assign({ nonce: Date.now() + Math.random() }, obj));

@@ -80,6 +80,7 @@ CSS = (STATIC / "style.css").read_text(encoding="utf-8")
 
 
 from lecture_summarizer.documents import DOC_EXT  # noqa: E402
+from lecture_summarizer import submission  # noqa: E402
 
 AUDIO_EXT = {".aac", ".mp3", ".m4a", ".wav", ".ogg", ".flac", ".opus"}
 FRAME_RE = re.compile(r"^frame_(\d+)(?:_[a-z0-9]+)?\.jpg$")  # 뒤의 _abc123 은 브라우저가 붙인 올리기 묶음 표시
@@ -128,7 +129,7 @@ def handle(job: str, history: list, lectures: list, request: gr.Request):
     if data.get("chat"):
         if not lectures:  # 서버가 다시 시작돼 기억이 지워졌으면 브라우저에 저장된 것을 쓴다
             lectures = _restore(data.get("lectures"))
-        gen = chat(str(data["chat"])[:4000], history, lectures, request)
+        gen = chat(str(data["chat"])[:4000], history, lectures, request, data.get("profile"))
     elif data.get("paths"):
         gen = process(data, history, lectures, request)
     else:
@@ -147,7 +148,7 @@ def _restore(raw) -> list:
     for lec in (raw if isinstance(raw, list) else [])[-3:]:
         if not isinstance(lec, dict) or not isinstance(lec.get("summary"), str):
             continue
-        item = {k: str(lec.get(k) or "")[:400_000] for k in ("title", "summary", "notes", "pdf_summary", "pdf_pages")}
+        item = {k: str(lec.get(k) or "")[:400_000] for k in ("title", "summary", "notes", "pdf_summary", "pdf_pages", "keypoints")}
         frames = []
         for fr in (lec.get("frames") or [])[:2000]:
             try:
@@ -159,6 +160,37 @@ def _restore(raw) -> list:
         item["frames"] = frames
         out.append(item)
     return out
+
+
+def _submission_messages(path: Path, check: str, profile: dict) -> list[dict]:
+    text = Path(path).read_text(encoding="utf-8")
+    lines = text.splitlines()
+    preview = "\n".join(lines[:60]) + ("\n…(파일에 전체 내용)" if len(lines) > 60 else "")
+    msg = ("## 📝 오늘 제출할 실습·과제\n"
+           "교수님이 수업에서 **제출하라고 한 것**을 말한 조건대로 작성했어요. 제출 전에 꼭 직접 실행해 보세요.\n\n")
+    if not profile.get("initials"):
+        msg += ("> 이니셜을 몰라서 이름 규칙이 필요한 곳은 `XXX`로 두었어요. "
+                "아래에 **'이니셜 swkim으로 과제 파일 다시 만들어줘'**처럼 보내면 맞춰서 다시 만들어요.\n\n")
+    if check:
+        msg += "**반영한 지시와 확인할 점**\n" + check + "\n\n"
+    msg += f"<details><summary>파일 미리보기 ({path.name})</summary>\n\n```\n{preview}\n```\n</details>"
+    return [{"role": "assistant", "content": _bold(msg)}, {"role": "assistant", "content": {"path": str(path)}}]
+
+
+def make_submission_reply(question: str, lectures: list, profile_raw) -> list[dict]:
+    """대화에서 '과제 파일 만들어줘' 하면 정리한 강의를 근거로 제출 파일을 (다시) 만든다."""
+    from lecture_summarizer import pipeline as _p  # 분석과 같은 Gemini 연결 방식을 쓴다
+    GeminiClient = _p.GeminiClient
+    lec = lectures[-1]
+    profile = submission.parse_profile(question, profile_raw if isinstance(profile_raw, dict) else None)
+    tasks = "\n".join(submission.task_lines(lec.get("keypoints") or "")) or "\n".join(
+        submission.task_lines(lec.get("summary") or ""))
+    res = submission.build(GeminiClient(get_settings(), lambda m: print(m, flush=True)), lec.get("notes") or "", tasks, lec.get("pdf_pages") or "",
+                           profile, question, submission.new_dir(OUT_ROOT), lec.get("title") or "강의")
+    if not res:
+        return [{"role": "assistant", "content":
+                 "이 강의에서는 교수님이 제출하라고 한 실습·과제를 찾지 못했어요. 어떤 과제인지 알려주면(예: '43분쯤 말한 구조체 실습') 그걸로 만들어 볼게요."}]
+    return _submission_messages(res[0], res[1], profile)
 
 
 def _file_url(path: str) -> str:
@@ -182,7 +214,7 @@ def _shots_for(answer_md: str, lectures: list, limit: int = 2) -> str:
     return ("\n\n" + "\n".join(shots)) if shots else ""
 
 
-def chat(question: str, history: list, lectures: list, request: gr.Request):
+def chat(question: str, history: list, lectures: list, request: gr.Request, profile=None):
     """분석한 강의 자료를 근거로 답한다(글자가 흘러나오듯 표시)."""
     history = history + [{"role": "user", "content": question}]
     busy, ready, keep = gr.HTML(dock_html(True, "답을 쓰고 있어요…")), gr.HTML(dock_html(False)), gr.skip()
@@ -190,6 +222,17 @@ def chat(question: str, history: list, lectures: list, request: gr.Request):
     blocked = limits.try_chat(limits.client_id(request))
     if blocked:
         history.append({"role": "assistant", "content": blocked})
+        yield history, ready, keep
+        return
+    if lectures and submission.wants_submission(question):  # 제출 파일 만들기 요청
+        history.append({"role": "assistant", "content": "", "metadata": {"title": "제출할 과제 파일 만드는 중...", "status": "pending"}})
+        yield history, busy, keep_lecs
+        try:
+            msgs = make_submission_reply(question, lectures, profile)
+        except Exception as e:
+            msgs = [{"role": "assistant", "content": f"⚠️ 과제 파일을 만들지 못했어요: {e}"}]
+        history.pop()
+        history.extend(msgs)
         yield history, ready, keep
         return
     reply = {"role": "assistant", "content": ""}
@@ -278,7 +321,8 @@ def process(data: dict, history: list, lectures: list, request: gr.Request):
     def work():
         try:
             box["res"] = run(video_path=video, pdf_path=pdf, audio_path=audio, frames=frames,
-                             mode="auto", title=title, request=request_text, on_log=q.put)
+                             mode="auto", title=title, request=request_text, on_log=q.put,
+                             profile=submission.parse_profile(request_text, data.get("profile")))
         except Exception as e:  # 오류는 대화창에 보여주고 서버 로그에도 남긴다
             import traceback
             traceback.print_exc()
@@ -305,12 +349,16 @@ def process(data: dict, history: list, lectures: list, request: gr.Request):
         status["metadata"] = {"title": "정리 완료", "status": "done"}
         shown = res.summary_md.replace("](slides/", "](" + _file_url(str(res.summary_path.parent.resolve() / "slides")) + "/")
         history.append({"role": "assistant", "content": _bold(shown)})
+        if res.submission:  # 이 프로젝트의 최종 결과물: 오늘 제출할 실습·과제 파일
+            history.extend(_submission_messages(res.submission, res.submission_check,
+                                                submission.parse_profile(request_text, data.get("profile"))))
         history.append({"role": "assistant", "content": {"path": str(res.zip_path)}})
         history.append({"role": "assistant", "content":
-                        "강의 전체를 받아 적어 두었어요. 무엇이든 물어보세요. 예) 10분~15분 사이에 무슨 말 했어? · p.7은 무슨 내용이야? · 시험 범위 다시 알려줘"})
+                        "강의 전체를 받아 적어 두었어요. 무엇이든 물어보세요. 예) 10분~15분 사이에 무슨 말 했어? · p.7은 무슨 내용이야? · "
+                        "이니셜 swkim으로 과제 파일 만들어줘"})
         lectures = lectures + [{"title": title, "summary": res.summary_md, "notes": res.notes,
                                 "pdf_summary": res.pdf_summary, "pdf_pages": res.pdf_pages,
-                                "frames": res.frames}]
+                                "frames": res.frames, "keypoints": "\n".join(res.keypoints)}]
     yield history, ready, lectures
 
 

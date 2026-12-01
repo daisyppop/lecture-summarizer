@@ -22,7 +22,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Callable, Optional
 
-from . import documents, groq, prompts
+from . import documents, groq, prompts, submission
 from .config import Settings, get_settings
 from .gemini import GeminiClient, QuotaExhausted
 from .media import (audio_mime, extract_audio_fast, extract_keyframes, fmt_time, speech_file,
@@ -43,12 +43,16 @@ class Result:
     pdf_summary: str = ""
     pdf_pages: str = ""        # 강의자료 페이지별 원문 (대화할 때 근거)
     frames: list = field(default_factory=list)  # [(초, 화면 이미지 경로)] 대화 답변에 그때 화면을 붙일 때
+    submission: Optional[Path] = None            # 오늘 제출할 실습·과제 파일(txt)
+    submission_check: str = ""                   # 학생이 확인할 점
+    keypoints: list = field(default_factory=list)  # 교수님 언급 원본 줄(대화에서 제출 파일을 다시 만들 때)
 
 
 def run(video_path: Optional[str] = None, pdf_path: Optional[str] = None,
         audio_path: Optional[str] = None,
         frames: Optional[list[tuple[float, str]]] = None,
         mode: str = "auto", title: str = "강의 정리", request: str = "",
+        profile: Optional[dict] = None,
         api_key: Optional[str] = None,
         settings: Optional[Settings] = None,
         progress: Optional[ProgressFn] = None,
@@ -151,6 +155,14 @@ def run(video_path: Optional[str] = None, pdf_path: Optional[str] = None,
                     keypoints = _refine_keypoints(gem, record, keypoints, page_index, s, log)
             pdf_summary = fut_pdf.result() if fut_pdf else ""
 
+        # 교수님이 제출하라고 한 실습·과제가 있으면 제출 파일을 정리본과 동시에 만든다
+        tasks = [k for k in keypoints if submission.TASK_RE.match(k)]
+        sub_pool = ThreadPoolExecutor(max_workers=1)
+        fut_sub = None
+        if tasks or (request and submission.wants_submission(request)):
+            step(0.88, f"오늘 제출할 실습·과제 파일 만드는 중... ({len(tasks)}개)")
+            fut_sub = sub_pool.submit(_make_submission, gem, record, tasks, pdf_pages, profile or {},
+                                      request, out, title, log)
         step(0.9, "수업 기록을 바탕으로 정리본 작성 중...")
         args = dict(title=title, request=request.strip() or "(없음)", pdf_summary=pdf_summary or "(없음)",
                     keypoints="\n".join(keypoints) or "(없음)")
@@ -179,6 +191,13 @@ def run(video_path: Optional[str] = None, pdf_path: Optional[str] = None,
     finally:
         gem.cleanup()
 
+    sub = None
+    if fut_sub is not None:
+        try:
+            sub = fut_sub.result(timeout=240)
+        except Exception as e:
+            log(f"  제출 파일 만들기 실패: {e}")
+    sub_pool.shutdown(wait=False)
     if segments:
         final = _with_keypoints(final, keypoints, slides)
     if record:
@@ -188,6 +207,9 @@ def run(video_path: Optional[str] = None, pdf_path: Optional[str] = None,
     res = _save(final, slides, out, logs, step)
     res.notes, res.pdf_summary = record, pdf_summary
     res.frames = [(sl.time, str(sl.path.resolve())) for sl in res.slides]
+    if sub:
+        res.submission, res.submission_check = sub
+    res.keypoints = keypoints
     res.pdf_pages = "\n\n".join(f"### p.{i}\n{t}" for i, t in enumerate(pdf_pages, 1) if t.strip())
     return res
 
@@ -222,6 +244,11 @@ def _page_index(pages: list[str]) -> str:
         return "(없음)"
     lines = [f"p.{i}: {re.sub(r'\s+', ' ', t)[:120]}" for i, t in enumerate(pages, 1) if t.strip()]
     return "\n".join(lines)[:20_000]
+
+
+def _make_submission(gem, record, tasks, pdf_pages, profile, request, out, title, log):
+    pages = "\n\n".join(f"## p.{i}\n{t}" for i, t in enumerate(pdf_pages, 1) if t.strip())
+    return submission.build(gem, record, "\n".join(tasks), pages, profile, request, out, title, log)
 
 
 def _keyframes_logged(video: Path, out_dir: Path, step_sec: float, log):
