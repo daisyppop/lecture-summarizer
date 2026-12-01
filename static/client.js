@@ -49,7 +49,7 @@
       inp.type = "file";
       inp.id = "ls-input";
       inp.multiple = true;
-      inp.accept = "video/*,audio/*,.pdf,.mkv,.avi,.mov";
+      inp.accept = "video/*,audio/*,.pdf,.pptx,.docx,.hwp,.hwpx,.xlsx,.txt,.md,.png,.jpg,.jpeg,.webp,.mkv,.avi,.mov";
       inp.style.display = "none";
       document.body.appendChild(inp);
     }
@@ -233,34 +233,40 @@
 
   // ---------- 올릴 파일 담기(영상·소리 1개 + PDF 1개). 보내기 버튼을 눌러야 시작한다 ----------
   let staged = [];
-  const kindOf = (f) => /\.pdf$/i.test(f.name) ? "pdf"
+  const DOC_RE = /\.(pdf|pptx|docx|hwp|hwpx|xlsx|txt|md|png|jpe?g|webp)$/i;
+  const OLD_RE = /\.(ppt|doc|xls)$/i;  // 옛 오피스 형식은 새 형식으로 저장해서 올려 달라고 한다
+  const docLabel = (f) => ({ pdf: "PDF", pptx: "PPT", docx: "워드", hwp: "한글", hwpx: "한글", xlsx: "엑셀",
+    txt: "글", md: "글" })[(f.name.split(".").pop() || "").toLowerCase()] || "사진";
+  const kindOf = (f) => DOC_RE.test(f.name) ? "pdf"
     : (f.type.startsWith("audio/") || AUDIO_RE.test(f.name)) ? "audio"
     : (f.type.startsWith("video/") || VIDEO_RE.test(f.name)) ? "video" : null;
   const slotOf = (f) => (kindOf(f) === "pdf" ? "pdf" : "media");
   function stage(files) {
-    let bad = 0;
+    let bad = 0, old = 0;
     for (const f of files) {
+      if (OLD_RE.test(f.name)) { old++; continue; }
       if (!kindOf(f)) { bad++; continue; }
       staged = staged.filter((x) => slotOf(x) !== slotOf(f));  // 같은 종류는 새로 고른 것으로 바꾼다
       staged.push(f);
     }
     staged.sort((a, b) => (slotOf(a) === "media" ? -1 : 1) - (slotOf(b) === "media" ? -1 : 1));
     renderStaged();
-    if (bad) status("영상, 소리, PDF 파일만 올릴 수 있어요.", true);
+    if (old) status("ppt·doc·xls 옛 형식은 파워포인트·워드·엑셀에서 '다른 이름으로 저장'으로 pptx·docx·xlsx(또는 PDF)로 바꿔서 올려 주세요.", true);
+    else if (bad) status("영상, 소리, 강의자료(PDF·PPT·워드·한글·엑셀·사진) 파일만 올릴 수 있어요.", true);
     const t = visibleInput();
     if (t) t.focus();
   }
   function renderStaged() {
-    const label = { pdf: "PDF", audio: "소리", video: "영상" };
+    const label = { audio: "소리", video: "영상" };
     const html = staged.length ? `<div class="ls-chips">${staged.map((f, i) =>
-      `<span class="ls-chip"><b>${label[kindOf(f)]}</b>${esc(f.name)}<i>${mb(f.size)}</i>`
+      `<span class="ls-chip"><b>${kindOf(f) === "pdf" ? docLabel(f) : label[kindOf(f)]}</b>${esc(f.name)}<i>${mb(f.size)}</i>`
       + `<span class="ls-chip-x" role="button" data-i="${i}" title="빼기">✕</span></span>`).join("")}</div>` : "";
     document.querySelectorAll(".ls-composer .ls-chips-slot").forEach((el) => { el.innerHTML = html; });
     document.querySelectorAll(".ls-composer").forEach((el) => el.classList.toggle("has-files", staged.length > 0));
     if (!staged.length) { status(""); return; }
     const hasMedia = staged.some((f) => slotOf(f) === "media"), hasPdf = staged.some((f) => slotOf(f) === "pdf");
-    status(hasMedia && hasPdf ? "영상과 PDF를 함께 분석해요. 올리기(↑)를 누르면 시작해요."
-      : hasMedia ? "강의자료 PDF도 같이 넣으면 슬라이드 페이지까지 맞춰 더 정확하게 정리해요. 올리기(↑)를 누르면 시작해요."
+    status(hasMedia && hasPdf ? "영상과 강의자료를 함께 분석해요. 올리기(↑)를 누르면 시작해요."
+      : hasMedia ? "강의자료(PDF·PPT 등)도 같이 넣으면 슬라이드 페이지까지 맞춰 더 정확하게 정리해요. 올리기(↑)를 누르면 시작해요."
       : "강의 영상도 같이 넣으면 교수님이 말한 시험·과제까지 찾아요. 올리기(↑)를 누르면 시작해요.", "note");
   }
 
@@ -306,7 +312,7 @@
   const esc = (t) => t.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
   function showSelected(files) {
     const chips = files.map((f) => {
-      const kind = /\.pdf$/i.test(f.name) ? "PDF" : (f.type.startsWith("audio/") || AUDIO_RE.test(f.name)) ? "소리" : "영상";
+      const kind = DOC_RE.test(f.name) ? docLabel(f) : (f.type.startsWith("audio/") || AUDIO_RE.test(f.name)) ? "소리" : "영상";
       return `<span class="ls-chip"><b>${kind}</b>${esc(f.name)}<i>${mb(f.size)}</i></span>`;
     }).join("");
     document.querySelectorAll(".ls-composer .ls-chips-slot").forEach((el) => { el.innerHTML = `<div class="ls-chips">${chips}</div>`; });
@@ -343,7 +349,7 @@
       const out = [];
       const meta = { items: [] };
       for (const f of files) {
-        if (/\.pdf$/i.test(f.name)) {
+        if (DOC_RE.test(f.name)) {
           out.push(f);
           meta.items.push({ kind: "pdf", name: f.name, size: f.size });
           continue;

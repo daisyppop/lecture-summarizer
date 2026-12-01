@@ -22,7 +22,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Callable, Optional
 
-from . import groq, prompts
+from . import documents, groq, prompts
 from .config import Settings, get_settings
 from .gemini import GeminiClient, QuotaExhausted
 from .media import (audio_mime, extract_audio_fast, extract_keyframes, fmt_time, speech_file,
@@ -82,17 +82,25 @@ def run(video_path: Optional[str] = None, pdf_path: Optional[str] = None,
 
     gem = GeminiClient(s, log)
     slides: list[SlideFrame] = [SlideFrame(t, Path(p)) for t, p in sorted(frames or [])]
-    pdf_pages = read_pdf_pages(pdf_path) if pdf_path else []
+    doc = None
+    if pdf_path:  # PDF뿐 아니라 pptx·docx·한글·엑셀·사진도 페이지별 내용으로 바꿔서 같은 방식으로 쓴다
+        try:
+            doc = documents.load(pdf_path, out / "doc")
+        except Exception as e:
+            if not (video_path or audio_path):
+                raise ValueError(f"강의자료를 읽지 못했어요({e}). PDF로 저장해서 올려 주세요.")
+            log(f"  강의자료를 읽지 못해 영상만 분석해요: {e}")
+    pdf_pages = doc.pages if doc else []
     page_index = _page_index(pdf_pages)
     record, keypoints = "", []
 
     try:
         with ThreadPoolExecutor(max_workers=2) as bg_pool:
             # PDF 요약은 영상 분석과 동시에 진행한다 (영상 분석은 페이지 목록만 있으면 된다)
-            fut_pdf = bg_pool.submit(_pdf_summary, gem, pdf_path, log) if pdf_path else None
+            fut_pdf = bg_pool.submit(_pdf_summary, gem, doc, log) if doc else None
             frames_future = None
             if pdf_path:
-                log(f"PDF {len(pdf_pages)}쪽 읽음")
+                log(f"강의자료({doc.kind}) {len(pdf_pages)}쪽 읽음" + (f" · 그림 {len(doc.images)}장" if doc.images else ""))
 
             segments: list[Segment] = []
             if audio_path:
@@ -147,7 +155,7 @@ def run(video_path: Optional[str] = None, pdf_path: Optional[str] = None,
         args = dict(title=title, request=request.strip() or "(없음)", pdf_summary=pdf_summary or "(없음)",
                     keypoints="\n".join(keypoints) or "(없음)")
         try:
-            final = gem.generate([prompts.FINAL_PROMPT.format(
+            final = gem.generate(think="medium", contents=[prompts.FINAL_PROMPT.format(
                 record=record[:MAX_RECORD_CHARS] or "(영상 없음 - 강의자료만으로 정리)", **args)])
         except Exception as e:  # 정리본이 실패해도 교수님이 짚어준 것과 기록은 살린다
             final = None
@@ -222,11 +230,18 @@ def _keyframes_logged(video: Path, out_dir: Path, step_sec: float, log):
     return slides
 
 
-def _pdf_summary(gem: GeminiClient, pdf_path: str, log) -> str:
+def _pdf_summary(gem: GeminiClient, doc: "documents.Doc", log) -> str:
+    """강의자료 요약. PDF(사진 포함)는 파일을 통째로, 그 밖의 문서는 페이지별 글과 슬라이드 그림을 보낸다."""
     try:
-        return gem.generate([gem.upload(pdf_path), prompts.PDF_PROMPT])
+        if doc.pdf:
+            return gem.generate([gem.upload(doc.pdf), prompts.PDF_PROMPT], think="low")
+        text = "\n\n".join(f"## p.{i}\n{t}" for i, t in enumerate(doc.pages, 1) if t.strip())[:200_000]
+        parts = []
+        for n, img in doc.images:
+            parts += [f"(p.{n}의 그림)", gem.image_part(img)]
+        return gem.generate([*parts, prompts.DOC_PROMPT.format(pages=text or "(글 없음)")], think="low")
     except Exception as e:
-        log(f"  PDF 요약 실패: {e}")
+        log(f"  강의자료 요약 실패: {e}")
         return ""
 
 
@@ -342,7 +357,7 @@ def _fast_groq(gem: GeminiClient, segs: list[Segment], slides: list, frames_futu
 
     def find_keys_in(text: str):
         try:
-            out = gem.generate([prompts.KEYPOINT_TEXT_PROMPT.format(record=text, pages=pages)])
+            out = gem.generate([prompts.KEYPOINT_TEXT_PROMPT.format(record=text, pages=pages)], think="high")
             return [ln.strip() for ln in out.splitlines() if KEY_RE.match(ln)]
         except Exception as e:
             log(f"  Gemini로 교수님 언급 찾기 실패({e}) → Groq로")
@@ -425,7 +440,7 @@ def _refine_keypoints(gem: GeminiClient, record: str, keys: list[str], pages: st
     log(f"  시험·과제·실습 정교하게 확인 중... (근거 구간 {len(parts)}곳)")
     pool = ThreadPoolExecutor(max_workers=1)
     fut = pool.submit(gem.generate, [prompts.KEYPOINT_REFINE_PROMPT.format(
-        pages=pages, candidates="\n".join(keys) or "(없음)", windows=windows)], False, strong)
+        pages=pages, candidates="\n".join(keys) or "(없음)", windows=windows)], False, strong, "high")
     try:
         text = fut.result(timeout=150)
     except Exception as e:
@@ -459,7 +474,7 @@ def _groq_segment(gem: GeminiClient, seg: Segment, get_frame_parts, pages: str, 
     if not record:
         return f"[{fmt_time(seg.start)}] (말소리가 없는 구간)", []
     try:
-        text = gem.generate([prompts.KEYPOINT_TEXT_PROMPT.format(record=record, pages=pages)])
+        text = gem.generate([prompts.KEYPOINT_TEXT_PROMPT.format(record=record, pages=pages)], think="high")
         keys = [ln.strip() for ln in text.splitlines() if KEY_RE.match(ln)]
     except Exception as e:
         log(f"  Gemini로 교수님 언급 찾기 실패({e}) → 나중에 Groq로")
@@ -508,7 +523,7 @@ STAMP_RE = re.compile(r"\[(\d{1,2}:\d{2}(?::\d{2})?)\]")
 
 def _keypoints(gem: GeminiClient, media: list, prompt: str, low: bool, log) -> list[str]:
     try:
-        text = gem.generate([*media, prompt], low)
+        text = gem.generate([*media, prompt], low, think="high")
     except Exception as e:
         log(f"  교수님 언급 찾기 실패: {e}")
         return []

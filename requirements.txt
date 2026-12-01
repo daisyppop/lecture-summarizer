@@ -11,3 +11,7 @@ imageio-ffmpeg
 gradio>=6.0
 pypdf
 httpx
+python-pptx
+python-docx
+openpyxl
+olefile

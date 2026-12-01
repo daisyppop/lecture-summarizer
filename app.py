@@ -51,7 +51,7 @@ def composer(busy: bool = False, welcome: bool = False, status: str = "") -> str
             f'<div class="ls-hint">{hint}</div>'  # client.js 가 글 입력칸으로 바꾼다(첫 화면 HTML은 입력칸이 지워져서)
             f'<div class="ls-status">{status}</div>'  # 진행 상황은 입력칸 바로 아래, 버튼 줄은 항상 맨 아래
             f'<div class="ls-bar"><div class="ls-icon ls-plus ls-pick" role="button" tabindex="0" title="영상·PDF 올리기"></div>'
-            f'<div class="ls-types">영상 · PDF · 최대 5시간</div>'
+            f'<div class="ls-types">영상 · PDF·PPT·한글 · 최대 5시간</div>'
             f'<div class="ls-icon ls-go" role="button" tabindex="0" title="보내기"></div></div></div>')
 
 
@@ -61,7 +61,7 @@ def dock_html(busy: bool = False, status: str = "") -> str:
 
 
 WELCOME = (f'<div class="ls-welcome">{ICON_MARK}<h1>어떤 강의를 정리해 드릴까요?</h1>{composer(welcome=True)}'
-           '<div class="ls-foot">영상과 PDF를 함께 올리면 슬라이드 페이지까지 연결해서 정리해요 · 정리한 뒤에는 내용에 대해 물어볼 수 있어요</div></div>')
+           '<div class="ls-foot">영상과 강의자료(PDF·PPT·워드·한글)를 함께 올리면 슬라이드 페이지까지 연결해서 정리해요 · 정리한 뒤에는 내용에 대해 물어볼 수 있어요</div></div>')
 
 THEME = gr.themes.Base(
     primary_hue=gr.themes.colors.stone,
@@ -78,6 +78,8 @@ THEME = gr.themes.Base(
 
 CSS = (STATIC / "style.css").read_text(encoding="utf-8")
 
+
+from lecture_summarizer.documents import DOC_EXT  # noqa: E402
 
 AUDIO_EXT = {".aac", ".mp3", ".m4a", ".wav", ".ogg", ".flac", ".opus"}
 FRAME_RE = re.compile(r"^frame_(\d+)(?:_[a-z0-9]+)?\.jpg$")  # 뒤의 _abc123 은 브라우저가 붙인 올리기 묶음 표시
@@ -229,7 +231,7 @@ def process(data: dict, history: list, lectures: list, request: gr.Request):
             video = video or p
         elif ext in AUDIO_EXT:
             audio = audio or p
-        elif ext == ".pdf":
+        elif ext in DOC_EXT:  # PDF·PPT·워드·한글·엑셀·사진 → 강의자료로
             pdf = pdf or p
 
     busy, ready, keep = gr.HTML(dock_html(True, "강의를 듣고 정리하는 중이에요…")), gr.HTML(dock_html(False)), gr.skip()
@@ -242,7 +244,7 @@ def process(data: dict, history: list, lectures: list, request: gr.Request):
         return history, ready, keep
 
     if not (video or audio or pdf):
-        yield reply("강의 영상(mp4 등)이나 PDF 파일을 올려 주세요.")
+        yield reply("강의 영상(mp4 등)이나 강의자료(PDF·PPT·워드·한글 등)를 올려 주세요.")
         return
     if not get_settings().api_key:
         yield reply("서버에 Gemini API 키가 설정되지 않았어요. 관리자에게 문의해 주세요.")

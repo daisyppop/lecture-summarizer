@@ -25,6 +25,21 @@ _EXHAUSTED: dict[str, float] = {}
 EXHAUSTED_FOR = 3600
 
 
+SEED = int(os.getenv("GEMINI_SEED", "7"))  # 같은 입력이면 최대한 같은 답이 나오게 고정
+
+
+def _config(low_res_media: bool = False, think: str | None = None, system: str | None = None):
+    """요청 설정. 온도는 Gemini 3 권장대로 기본값을 두고, 대신 생각 단계와 시드로 정확도·일관성을 올린다."""
+    kw = {"seed": SEED}
+    if low_res_media:
+        kw["media_resolution"] = types.MediaResolution.MEDIA_RESOLUTION_LOW
+    if think:
+        kw["thinking_config"] = types.ThinkingConfig(thinking_level=think)
+    if system:
+        kw["system_instruction"] = system
+    return types.GenerateContentConfig(**kw)
+
+
 class QuotaExhausted(RuntimeError):
     """Gemini 사용량(하루 한도)을 모두 써서 지금은 쓸 수 없음 → Groq로 대신한다."""
 
@@ -112,14 +127,14 @@ class GeminiClient:
     def image_part(path: str | Path) -> types.Part:
         return types.Part.from_bytes(data=Path(path).read_bytes(), mime_type="image/jpeg")
 
-    def generate(self, contents: list, low_res_media: bool = False, models: list[str] | None = None) -> str:
+    def generate(self, contents: list, low_res_media: bool = False, models: list[str] | None = None,
+                 think: str | None = None) -> str:
         """low_res_media=True면 영상 프레임을 저해상도로 처리해 토큰을 아낀다.
-        models: 이 요청만 다른 모델 순서로 시도할 때(예: 정교한 판단은 더 좋은 모델 먼저)."""
+        models: 이 요청만 다른 모델 순서로 시도할 때(예: 정교한 판단은 더 좋은 모델 먼저).
+        think: "low"/"medium"/"high" — 정확해야 하는 일(시험·과제 찾기, 정리, 대화)은 생각을 더 하게 한다.
+               (기본 lite 모델은 생각을 거의 안 해서 답이 매번 조금씩 달라지고 놓치는 게 생긴다)"""
         order = models or self.models
-        config = None
-        if low_res_media:
-            config = types.GenerateContentConfig(
-                media_resolution=types.MediaResolution.MEDIA_RESOLUTION_LOW)
+        config = _config(low_res_media=low_res_media, think=think)
 
         delay = 15
         last_error: Exception | None = None
@@ -131,8 +146,14 @@ class GeminiClient:
                 self._throttle()
                 self.log(f"  Gemini 응답 기다리는 중 ({model})")
                 try:
-                    resp = self.client.models.generate_content(
-                        model=model, contents=contents, config=config)
+                    try:
+                        resp = self.client.models.generate_content(model=model, contents=contents, config=config)
+                    except errors.APIError as e:
+                        if e.code != 400 or not think:
+                            raise
+                        # 이 모델이 생각 단계 설정을 받지 않으면 설정 없이 한 번 더
+                        resp = self.client.models.generate_content(
+                            model=model, contents=contents, config=_config(low_res_media=low_res_media))
                     return resp.text or ""
                 except errors.APIError as e:
                     if e.code == 429 and _is_daily_quota(e):
@@ -157,9 +178,9 @@ class GeminiClient:
                 delay = min(delay * 2, 120)
         raise RuntimeError(f"Gemini가 지금 너무 바빠요. 잠시 후 다시 시도해 주세요. ({last_error})")
 
-    def stream(self, contents: list, system: str | None = None):
+    def stream(self, contents: list, system: str | None = None, think: str | None = "medium"):
         """답을 조금씩 받아서 흘려보낸다(대화용). 모델이 바쁘면 다음 모델로 넘어간다."""
-        config = types.GenerateContentConfig(system_instruction=system) if system else None
+        config = _config(system=system, think=think)
         last_error: Exception | None = None
         models = available_models(self.models)
         if not models:
@@ -179,6 +200,8 @@ class GeminiClient:
                     raise
                 if isinstance(e, errors.APIError) and e.code == 429 and _is_daily_quota(e):
                     _EXHAUSTED[model] = time.time() + EXHAUSTED_FOR
+                if isinstance(e, errors.APIError) and e.code == 400 and config.thinking_config:
+                    config = _config(system=system)  # 생각 단계 설정을 못 받는 모델이면 빼고 다음 모델로
                 last_error = e
                 self.log(f"  {model} 대화 실패 → 다른 모델로 시도 ({e})")
         if not available_models(self.models):
