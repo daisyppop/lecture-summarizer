@@ -6,7 +6,9 @@
 그 조건대로 작성한 제출용 실습 파일까지 만들어 주는 웹 도구입니다.
 
 Demo: https://lecture-summarizer-tgsr.onrender.com
+
 Repository: https://github.com/daisyppop/lecture-summarizer
+
 Author: 김상우 (Gachon University, Computer Engineering) / Open Source SW Term Project
 
 ![Start screen](docs/screenshot.png)
