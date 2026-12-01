@@ -155,7 +155,7 @@ def run(video_path: Optional[str] = None, pdf_path: Optional[str] = None,
         args = dict(title=title, request=request.strip() or "(없음)", pdf_summary=pdf_summary or "(없음)",
                     keypoints="\n".join(keypoints) or "(없음)")
         try:
-            final = gem.generate(think="medium", contents=[prompts.FINAL_PROMPT.format(
+            final = gem.generate(think="medium", models=getattr(gem, "smart", None), contents=[prompts.FINAL_PROMPT.format(
                 record=record[:MAX_RECORD_CHARS] or "(영상 없음 - 강의자료만으로 정리)", **args)])
         except Exception as e:  # 정리본이 실패해도 교수님이 짚어준 것과 기록은 살린다
             final = None
@@ -357,7 +357,8 @@ def _fast_groq(gem: GeminiClient, segs: list[Segment], slides: list, frames_futu
 
     def find_keys_in(text: str):
         try:
-            out = gem.generate([prompts.KEYPOINT_TEXT_PROMPT.format(record=text, pages=pages)], think="high")
+            out = gem.generate([prompts.KEYPOINT_TEXT_PROMPT.format(record=text, pages=pages)], think="high",
+                               models=getattr(gem, "smart", None))
             return [ln.strip() for ln in out.splitlines() if KEY_RE.match(ln)]
         except Exception as e:
             log(f"  Gemini로 교수님 언급 찾기 실패({e}) → Groq로")
@@ -436,7 +437,7 @@ def _refine_keypoints(gem: GeminiClient, record: str, keys: list[str], pages: st
         if chunk:
             parts.append("\n".join(chunk))
     windows = "\n…\n".join(parts)[:120_000]
-    strong = [m.strip() for m in os.getenv("KEYPOINT_MODEL", "").split(",") if m.strip()] or list(reversed(getattr(gem, "models", []))) or None
+    strong = [m.strip() for m in os.getenv("KEYPOINT_MODEL", "").split(",") if m.strip()] or getattr(gem, "smart", None)
     log(f"  시험·과제·실습 정교하게 확인 중... (근거 구간 {len(parts)}곳)")
     pool = ThreadPoolExecutor(max_workers=1)
     fut = pool.submit(gem.generate, [prompts.KEYPOINT_REFINE_PROMPT.format(
@@ -474,7 +475,8 @@ def _groq_segment(gem: GeminiClient, seg: Segment, get_frame_parts, pages: str, 
     if not record:
         return f"[{fmt_time(seg.start)}] (말소리가 없는 구간)", []
     try:
-        text = gem.generate([prompts.KEYPOINT_TEXT_PROMPT.format(record=record, pages=pages)], think="high")
+        text = gem.generate([prompts.KEYPOINT_TEXT_PROMPT.format(record=record, pages=pages)], think="high",
+                            models=getattr(gem, "smart", None))
         keys = [ln.strip() for ln in text.splitlines() if KEY_RE.match(ln)]
     except Exception as e:
         log(f"  Gemini로 교수님 언급 찾기 실패({e}) → 나중에 Groq로")

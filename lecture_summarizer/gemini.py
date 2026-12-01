@@ -80,6 +80,7 @@ class GeminiClient:
         # 여러 모델을 순서대로 시도한다. 무료 등급은 모델마다 혼잡도가 달라서
         # 한 모델이 바쁘거나(503) 응답이 없으면 바로 다음 모델로 넘어간다.
         self.models = [m.strip() for m in settings.model.split(",") if m.strip()]
+        self.smart = [m.strip() for m in getattr(settings, "smart_model", "").split(",") if m.strip()] or self.models
         self.s = settings
         self.log = log
         self._last_request = 0.0
@@ -179,10 +180,10 @@ class GeminiClient:
         raise RuntimeError(f"Gemini가 지금 너무 바빠요. 잠시 후 다시 시도해 주세요. ({last_error})")
 
     def stream(self, contents: list, system: str | None = None, think: str | None = "medium"):
-        """답을 조금씩 받아서 흘려보낸다(대화용). 모델이 바쁘면 다음 모델로 넘어간다."""
+        """답을 조금씩 받아서 흘려보낸다(대화용, 더 똑똑한 모델 먼저). 모델이 바쁘면 다음 모델로 넘어간다."""
         config = _config(system=system, think=think)
         last_error: Exception | None = None
-        models = available_models(self.models)
+        models = available_models(self.smart)
         if not models:
             raise QuotaExhausted("Gemini 오늘 사용량을 모두 썼어요.")
         for model in models:
@@ -204,7 +205,7 @@ class GeminiClient:
                     config = _config(system=system)  # 생각 단계 설정을 못 받는 모델이면 빼고 다음 모델로
                 last_error = e
                 self.log(f"  {model} 대화 실패 → 다른 모델로 시도 ({e})")
-        if not available_models(self.models):
+        if not available_models(self.smart):
             raise QuotaExhausted(f"Gemini 오늘 사용량을 모두 썼어요. ({last_error})")
         raise RuntimeError(f"지금 답을 만들 수 없어요. 잠시 후 다시 물어봐 주세요. ({last_error})")
 
