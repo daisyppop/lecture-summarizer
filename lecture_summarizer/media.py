@@ -1,4 +1,4 @@
-"""[담당 B] 영상 길이 확인, 구간 분할, 음성 추출 (ffmpeg)."""
+"""영상 길이 확인, 구간 분할, 음성 추출 (ffmpeg)."""
 import re
 import shutil
 import subprocess

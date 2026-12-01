@@ -1,4 +1,4 @@
-"""[담당 C] Huggingface Whisper로 음성을 텍스트로 받아쓴다.
+"""Huggingface Whisper로 음성을 텍스트로 받아쓴다.
 
 Gemini 한도에 걸리거나 음성 파일도 보내기 어려울 때의 최후 수단.
 받아쓴 텍스트만 보내면 토큰이 가장 적게 든다.

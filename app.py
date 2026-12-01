@@ -1,4 +1,4 @@
-"""[담당 A] 웹 화면 (Gradio).
+"""웹 화면 (Gradio).
 
 실행: python app.py → http://127.0.0.1:7860
 - 강의 영상이나 PDF를 올리면 바로 분석을 시작하고,
@@ -61,7 +61,7 @@ def dock_html(busy: bool = False, status: str = "") -> str:
 
 
 WELCOME = (f'<div class="ls-welcome">{ICON_MARK}<h1>어떤 강의를 정리해 드릴까요?</h1>{composer(welcome=True)}'
-           '<div class="ls-foot">영상과 강의자료(PDF·PPT·워드·한글)를 함께 올리면 슬라이드 페이지까지 연결해서 정리해요 · 정리한 뒤에는 내용에 대해 물어볼 수 있어요</div></div>')
+           '<div class="ls-foot">영상과 강의자료를 함께 올리면 슬라이드까지 맞춰 정리하고, 오늘 제출할 실습 파일도 만들어요</div></div>')
 
 THEME = gr.themes.Base(
     primary_hue=gr.themes.colors.stone,

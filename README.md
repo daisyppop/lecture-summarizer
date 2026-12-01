@@ -1,167 +1,176 @@
-# 🎓 Lecture Summarizer — 긴 강의 영상도 한 번에 정리하기
+# 강의 영상 분석 기반 실습 과제 정리 도구
 
-긴 강의 영상은 Gemini에 한 번에 올리거나 요약하기 어렵습니다.
-이 프로그램은 영상을 **구간별로 나눠 분석한 뒤 하나의 정리본으로 합쳐** 줍니다.
-강의자료 PDF를 함께 올리면 슬라이드 페이지와 연결해서 정리합니다.
+Lecture Summarizer: Extracting Assignments and Exam Notices from Long Lecture Recordings
 
-> 2026-2 가천대학교 오픈소스SW 텀프로젝트 · N조
+김상우, 가천대학교 컴퓨터공학과
+오픈소스SW 텀 프로젝트 (개인 프로젝트)
 
-![화면](docs/screenshot.png)
+시연 주소: https://lecture-summarizer-tgsr.onrender.com
+개발 저장소(전체 커밋 기록): https://github.com/daisyppop/lecture-summarizer
 
-**배포 주소:** https://lecture-summarizer-tgsr.onrender.com (로그인 없이 바로 사용, 1인당 하루 3회)
+---
 
-> 무료 서버라 한동안 접속이 없으면 잠들어서, 처음 열 때 1분 정도 걸릴 수 있습니다.
+## 초록
 
-<!-- 실제 강의로 돌린 데모: docs/demo.gif 를 추가하고 아래 줄 주석을 해제하세요 -->
-<!-- ![demo](docs/demo.gif) -->
+녹화 강의는 길이가 한 시간을 넘는 경우가 많고, 수업 중 교수가 구두로 전달하는 과제·실습·시험 관련 지시는 강의자료에 남지 않는다.
+본 프로젝트는 강의 영상과 강의자료를 입력받아 교수의 실제 발언에서 과제·실습·시험·공지를 찾아내고,
+그 조건을 반영한 제출용 실습 파일을 생성하는 웹 도구를 구현하였다.
+브라우저에서 영상을 음성과 화면 캡처로 축소한 뒤 서버에서 음성 인식(Whisper)과 대형 언어 모델(Gemini)로 분석하며,
+1시간 18분 분량(659MB)의 강의를 업로드 약 12MB, 서버 처리 약 30초로 처리하였다.
 
-## 주요 기능
+## 1. 서론
 
-- **큰 영상도 일단 받는다 (브라우저에서 먼저 줄이기)**: 영상을 통째로 올리지 않고 사용자 컴퓨터에서
-  - 소리: mp4 안의 AAC 오디오를 **재인코딩 없이 그대로 꺼냄** ([mp4box.js](https://github.com/gpac/mp4box.js)) → 원본의 5~10% 크기
-  - 화면: 영상을 훑으며 **화면이 바뀐 순간만 캡처** (정지 화면·같은 슬라이드 구간은 버림)
-  - 예) 2시간·1.3GB 영상 → 소리 112MB + 캡처 150장(3.5MB), 브라우저 처리 약 36초
-- **짧은 영상은 그대로**: 10분·150MB 이하는 원본을 Gemini에 보내 화면과 소리를 직접 분석
-- **Groq 함께 쓰기(선택)**: `GROQ_API_KEY`를 넣으면 음성은 Groq Whisper가 받아 적고 Gemini는 화면·정리만 맡아 사용량을 아낌. Gemini 하루 한도가 바닥나면 정리·대화도 Groq가 대신함
-- **브라우저가 못 줄이는 영상(mp4가 아님 등)**: 원본을 받아 서버에서 소리만 복사 추출(재인코딩 없음)하고, 키프레임만 디코딩해 바뀐 화면을 OpenCV로 골라냄
-- **긴 강의는 나눠서 동시에**: 40분 단위로 소리를 잘라(재인코딩 없음) 최대 3개 구간을 동시에 분석한 뒤 합침
-- **PDF 연결**: 강의자료를 먼저 요약해 두고 정리본에 'p.N' 페이지로 연결
-- **무료 API 대응**: 모델이 바쁘거나 응답이 없으면 다른 모델로 즉시 전환, 요청 간격 조절·재시도
-- **📌 수업 중 공지 · 시험 · 과제**: 요약과 별도로, 음성 전체에서 교수가 *실제로 말한* 시험·과제·공지·강조 발언만 찾는 요청을 동시에 보내 정리본 맨 위에 시간순으로 붙임 (AI가 추측한 내용은 넣지 않음, 들은 말 인용 포함)
-- **최종 정리본**: 수업 중 공지·시험·과제 / 한눈에 보기 / 주제별 정리(타임스탬프·페이지, 시험 언급 ⭐) / 핵심 개념
-- **정리한 강의로 대화**: 정리가 끝나면 입력창에 질문(예: "과제 마감이 언제야?")을 쓰고 Enter. 정리본·시간대별 상세 메모·공지 목록을 근거로 답이 실시간으로 흘러나옴 (근거 시각 표시, 자료에 없으면 없다고 답함)
+일반적인 생성형 AI 서비스는 긴 강의 영상을 한 번에 입력받지 못하거나, 입력받더라도 내용을 요약하는 데 그친다.
+그러나 수강생에게 가장 중요한 정보는 "이 부분이 시험에 나온다", "이 코드를 구조체로 바꿔서 오늘 제출하라"와 같이
+교수가 말로만 전달하는 지시이며, 이러한 정보는 요약 과정에서 누락되기 쉽다.
 
-## 처리 흐름
+본 프로젝트의 목표는 다음과 같다.
 
-```
-[브라우저]  영상 ─┬─ 짧은 영상 ───────────────────────────────▶ 원본 업로드
-                 ├─ mp4box.js: AAC 소리 그대로 추출 ─┐
-                 └─ <video>+canvas: 바뀐 화면만 캡처 ─┴──────▶ 소리 + 캡처 업로드
-[서버]      PDF ─▶ Gemini 페이지별 요약 ─────────────────────────────┐
-            소리(+캡처) ─▶ 40분 이하: 한 번에 정리 ─────────────────────┼─▶ summary.md + zip
-                        └▶ 더 길면: 구간 분할 → 동시 분석 → 합치기 ─────┘
-            원본(못 줄인 영상) ─▶ ffmpeg 소리 복사 + 키프레임 → OpenCV 중복 제거 ─▶ 위와 동일
-```
+1. 파일 크기와 길이에 관계없이 강의 영상을 처리한다.
+2. 추측이 아닌 교수의 실제 발언을 근거로 과제·실습·시험·공지를 추출한다.
+3. 추출한 지시를 그대로 반영하여 제출 가능한 실습 파일을 생성한다.
+4. 분석 결과(받아쓰기, 화면 내용, 강의자료)를 근거로 질의응답을 제공한다.
 
-## 사용한 패키지
+## 2. 시스템 개요
 
-| 패키지 | 용도 |
+![시작 화면](docs/screenshot.png)
+
+그림 1. 시작 화면. 강의 영상과 강의자료를 함께 올리고 정리 방향을 글로 입력할 수 있다.
+
+사용자는 강의 영상(또는 음성)과 강의자료를 올린다. 강의자료는 PDF, PowerPoint(pptx), Word(docx),
+한글(hwp, hwpx), Excel(xlsx), 텍스트, 이미지 형식을 지원하며, 모두 페이지 단위의 내용으로 변환하여 동일하게 처리한다.
+결과로 다음이 제공된다.
+
+| 결과 | 내용 |
 |---|---|
-| [google-genai](https://pypi.org/project/google-genai/) | Gemini API (영상·음성·PDF 분석, 최종 취합) |
-| [Groq API](https://console.groq.com/docs) (httpx로 호출) | Whisper 음성 받아쓰기, Gemini 사용량 소진 시 정리·대화 대체 |
-| [pypdf](https://pypi.org/project/pypdf/) | 강의자료 PDF 페이지별 원문 추출 (대화 근거) |
-| [opencv-python-headless](https://pypi.org/project/opencv-python-headless/) | 바뀐 화면만 골라내기(중복 화면 제거) |
-| [mp4box.js](https://github.com/gpac/mp4box.js) (`static/`에 포함) | 브라우저에서 mp4의 소리를 재인코딩 없이 추출 |
-| [transformers](https://huggingface.co/docs/transformers) + [torch](https://pytorch.org/) | Whisper 음성 인식 (Gemini가 소리를 못 받을 때 대체, 로컬 실행용) |
-| [imageio-ffmpeg](https://pypi.org/project/imageio-ffmpeg/) | ffmpeg 실행파일 (영상 분할, 음성 추출) |
-| [gradio](https://www.gradio.app/) (6.x) | 대화형 웹 화면 |
-| python-dotenv, soundfile, numpy | 설정, 오디오 읽기 |
+| 교수 언급 목록 | 시험, 과제, 실습, 강조, 공지로 분류. 각 항목에 시각, 원문 인용, 당시 화면, 마감과 제출 방법 |
+| 제출용 실습 파일 | 교수가 제출하라고 한 실습을 지시 조건(이름 규칙, 제외 조건 등)대로 작성한 txt 파일 |
+| 강의 정리본 | 주제별 정리와 핵심 개념 |
+| 수업 기록 | 시간순 받아쓰기와 화면 내용(질의응답의 근거) |
 
-정확한 버전은 `pip freeze`로 확인 후 이 표에 채워 주세요.
+## 3. 처리 과정
 
-## 설치
+### 3.1 브라우저 전처리
 
-Python 3.10 이상이 필요합니다.
+서버(무료 등급, CPU 0.1개)의 부담을 줄이기 위해 무거운 작업은 사용자의 브라우저에서 수행한다.
 
-```bash
-git clone https://github.com/<조장아이디>/lecture-summarizer.git
-cd lecture-summarizer
-python -m venv .venv
-# Windows: .venv\Scripts\activate   /   macOS·Linux: source .venv/bin/activate
-pip install -r requirements.txt
-```
+- MP4 파일은 mp4box.js로, MPEG-TS 파일(확장자만 mp4인 녹화 파일 포함)은 직접 구현한 분석기로 열어 음성 트랙(AAC)을 재인코딩 없이 추출한다.
+- 추출한 음성은 WebCodecs로 16kHz 모노 Opus(24kbps)로 다시 압축하여 Ogg 형식으로 저장한다. 1시간 18분 강의 기준 약 12MB였다.
+- 화면은 일정 간격의 키프레임을 디코딩하고, 64x36 회색조 비교로 장면이 바뀐 화면만 남긴다.
 
-### API 키 설정
+### 3.2 음성 인식
 
-1. [Google AI Studio](https://aistudio.google.com/)에서 API 키를 발급받습니다.
-2. `.env.example`을 복사해 `.env`로 이름을 바꾸고 키를 넣습니다.
+음성을 약 15분 구간으로 나누어 Groq의 Whisper(whisper-large-v3)로 동시에 받아쓴다.
+구간 경계에서 발언이 잘리지 않도록 이후 단계에서는 앞뒤 1분을 겹쳐 사용한다.
 
-```bash
-cp .env.example .env    # Windows: copy .env.example .env
-```
+### 3.3 화면과 강의자료 분석
 
-> ⚠️ `.env`는 `.gitignore`에 포함되어 있습니다. **API 키를 절대 커밋하지 마세요.**
+화면 캡처는 20장씩 묶어 Gemini에 보내 화면의 글, 수식, 코드, 표, 필기 표시를 글로 옮긴다.
+강의자료의 페이지 목록을 함께 제공하여 화면이 몇 쪽인지 대응시킨다.
+받아쓰기(발언)와 화면 설명을 시간순으로 합친 것을 수업 기록이라 한다.
 
-## 실행
+### 3.4 교수 언급 추출과 검증
 
-```bash
-python app.py              # 웹 페이지 → http://127.0.0.1:7860
-```
+1. 구간별 수업 기록에서 시험, 과제, 실습, 강조, 공지에 해당하는 발언을 찾는다.
+2. "제출", "마감", "시험", "바꿔 보세요" 등의 단서가 나온 구간을 다시 모아, 1차 결과를 원문과 대조한다.
+   실제 발언이 아닌 항목은 제거하고, 여러 번 언급된 과제는 하나로 합치며, 흩어진 마감과 제출 방법을 보완한다.
 
-**강의 영상 · PDF 올리기** 버튼으로 파일을 고르거나 화면에 끌어다 놓으면 바로 정리가 시작됩니다.
-분석 과정을 실시간으로 보여준 뒤 정리본과 다운로드 파일(zip)을 대화창에 보내 줍니다.
-큰 영상은 브라우저에서 자동으로 줄여서 올리고, API 키는 서버의 `.env`/환경변수 값을 씁니다.
+### 3.5 제출용 실습 파일 생성
 
-인터넷에 배포하는 방법은 [DEPLOY.md](DEPLOY.md)를 참고하세요 (Render 무료 플랜).
+검증된 실습·과제 항목과 해당 구간의 발언, 화면 코드, 강의자료를 근거로 제출 파일을 작성한다.
+교수가 지정한 원본 코드, 변경 조건, 제외 조건, 이름 규칙(예: 객체 이름을 본인 이니셜로)을 반영하며,
+반영한 지시와 사용자가 직접 확인해야 할 부분을 파일과 별도로 제시한다.
 
-명령줄로도 쓸 수 있습니다.
+### 3.6 질의응답
 
-```bash
-python cli.py lecture.mp4 --pdf slides.pdf --mode auto --title "14주차 OpenCV"
-```
+수업 기록, 강의자료 원문, 정리본을 근거로 답하며, 근거가 된 시각과 쪽 번호를 함께 표시한다.
+답에 시각이 포함되면 해당 시각의 화면 캡처를 함께 보여 준다.
 
-결과는 `outputs/<날짜_시간>/`에 저장됩니다: `summary.md`(최종 정리본), `pdf_summary.md`, `note_XX.md`(구간별 메모), `slides/`(화면 캡처), 그리고 전체를 묶은 zip.
+## 4. 구현
 
-### 분석 방식
+### 4.1 구성
 
-| 방식 | 보내는 것 | 특징 |
+| 파일 | 역할 |
+|---|---|
+| `app.py` | 웹 화면(Gradio), 요청 처리, 링크 미리보기 |
+| `static/client.js` | 파일 선택, 업로드, 대화 화면 동작 |
+| `static/fastmedia.js` | MPEG-TS 분석, 키프레임 캡처, Opus 압축 |
+| `lecture_summarizer/pipeline.py` | 전체 처리 흐름 |
+| `lecture_summarizer/submission.py` | 제출용 실습 파일 생성 |
+| `lecture_summarizer/documents.py` | 강의자료 형식 변환 |
+| `lecture_summarizer/gemini.py`, `groq.py` | 외부 API 호출, 재시도, 사용량 한도 처리 |
+| `lecture_summarizer/media.py`, `slides.py` | 음성 분할, 화면 전환 감지(서버 측 대체 경로) |
+| `lecture_summarizer/chat.py`, `prompts.py` | 질의응답, 프롬프트 |
+
+### 4.2 사용한 오픈소스
+
+| 이름 | 버전(개발 환경) | 용도 |
 |---|---|---|
-| `auto` (기본) | 짧으면 영상 그대로, 길면 소리 + 바뀐 화면 | 가장 빠른 길을 자동 선택 |
-| `video` | 영상(화면+소리)을 그대로 | 짧은 영상에서 화면 정보가 가장 풍부함 |
-| `audio` | 소리 + 바뀐 화면 캡처 | 길이와 상관없이 가장 가볍고 빠름 |
+| Gradio | 6.32.0 | 웹 화면 |
+| FastAPI, Uvicorn | 0.165.0, 0.54.0 | 웹 서버 |
+| google-genai | 3.6.1 | Gemini API |
+| httpx | 0.29.0 | Groq API 호출 |
+| OpenCV | 5.0.0 | 화면 전환 감지 |
+| imageio-ffmpeg | 0.6.0 | 음성 추출과 분할 |
+| pypdf | 6.17.0 | PDF 페이지별 글자 추출 |
+| python-pptx, python-docx, openpyxl, olefile | 1.0.2, 1.2.0, 3.1.5, 0.47 | 강의자료 변환 |
+| Pillow, NumPy | 12.3.0, 2.5.3 | 이미지 처리 |
+| mp4box.js | 2.6.0 | 브라우저에서 MP4 음성 추출 |
 
-## 무료 API 사용 시 참고
+### 4.3 사용 모델
 
-- 무료 등급은 분당·일일 요청 한도가 있습니다(수치는 Google AI Studio에서 확인).
-  한도에 자주 걸리면 `.env`의 `REQUEST_INTERVAL_SEC`를 늘리거나 `CHUNK_MINUTES`를 키워 요청 수를 줄이세요.
-- 무료 등급에서 보낸 데이터는 Google 제품 개선에 사용될 수 있으니 민감한 자료는 넣지 마세요.
-- 영상 분할은 재인코딩 없이 자르기 때문에 구간 경계가 몇 초 어긋날 수 있습니다.
-- 저작권이 있는 강의 영상을 이 저장소에 올리지 마세요. 데모는 직접 녹화한 영상을 사용합니다.
+| 단계 | 모델 |
+|---|---|
+| 음성 인식 | Groq whisper-large-v3 |
+| 화면 설명, 교수 언급 추출, 정리, 질의응답 | Gemini 3.5 Flash-Lite |
+| 제출 파일 생성 | Gemini 3.6 Flash (일일 한도 초과 시 Flash-Lite) |
 
-## 폴더 구조
+정확도가 중요한 단계는 모델의 추론 단계(thinking level)를 높이고 시드를 고정하였다.
+Gemini 사용량이 소진되면 Groq의 언어 모델로 대체한다.
 
+## 5. 실행 방법
+
+Python 3.10 이상이 필요하다.
+
+```bash
+git clone https://github.com/daisyppop/lecture-summarizer.git
+cd lecture-summarizer
+pip install -r requirements.txt
+cp .env.example .env    # GEMINI_API_KEY, GROQ_API_KEY 입력
+python app.py           # http://127.0.0.1:7860
 ```
-lecture-summarizer/
-├── app.py                    # 대화형 웹 화면 (Gradio)
-├── static/
-│   ├── client.js             # 브라우저에서 영상 줄이기 (소리 추출, 바뀐 화면 캡처)
-│   ├── mp4box.bundle.js      # mp4box.js 2.6.0 (esbuild로 한 파일로 묶음)
-│   └── style.css             # 화면 디자인
-├── cli.py                    # 명령줄 실행
-├── lecture_summarizer/
-│   ├── config.py             # .env 설정 읽기
-│   ├── limits.py             # 공개 배포용 사용량 제한
-│   ├── media.py              # ffmpeg: 소리 복사 추출, 키프레임 추출, 구간 분할
-│   ├── slides.py             # OpenCV: 바뀐 화면만 남기기
-│   ├── transcribe.py         # Huggingface Whisper 받아쓰기
-│   ├── gemini.py             # Gemini 호출, 재시도, 파일 업로드, 하루 한도 감지
-│   ├── groq.py               # Groq Whisper 받아쓰기·글 정리·대화 (Gemini 대체)
-│   ├── prompts.py            # 프롬프트
-│   ├── chat.py               # 정리한 강의 자료를 근거로 질문에 답하기
-│   └── pipeline.py           # 전체 처리 흐름
-├── docs/screenshot.png
-├── requirements.txt          # 전체 기능 (로컬 실행용)
-├── requirements-deploy.txt   # 무료 배포 서버용 경량 버전 (받아쓰기 제외)
-├── render.yaml               # Render 배포 설정
-├── .env.example
-├── DEPLOY.md                 # 배포 방법
-└── CONTRIBUTING.md           # 팀원 역할·협업 방법
-```
+
+API 키는 Google AI Studio와 Groq Console에서 발급한다. `.env` 파일은 저장소에 올리지 않는다.
+명령줄에서는 `python cli.py lecture.mp4 --pdf slides.pdf`로 실행할 수 있다.
+
+배포는 Render 무료 플랜을 사용하였다. 저장소를 연결한 뒤 시작 명령을 `python app.py`로 지정하고
+환경 변수 `GEMINI_API_KEY`, `GROQ_API_KEY`를 설정한다. 배포용 패키지 목록은 `requirements-deploy.txt`이다.
+
+## 6. 결과
+
+1시간 18분 분량의 실제 강의 녹화(MPEG-TS, 659MB)로 측정하였다.
+
+| 항목 | 개선 전 | 개선 후 |
+|---|---|---|
+| 업로드 크기 | 659MB(원본) | 약 12MB(음성) + 화면 캡처 |
+| 서버 처리 시간 | 약 4분 30초 | 약 30초 |
+
+개선 전에는 브라우저가 MPEG-TS 형식을 열지 못해 원본을 그대로 업로드하였고,
+서버에서 화면 추출(약 3분 40초)과 음성 재인코딩이 대부분의 시간을 차지하였다.
+브라우저 측 MPEG-TS 분석과 Opus 압축을 도입하여 두 단계를 서버에서 제거하였다.
+개선 후 시간은 교수 언급 검증(3.4의 2단계)과 제출 파일 생성(3.5)을 추가하기 전에 측정한 값이며, 두 단계를 포함하면 수십 초가 더 걸린다.
+
+## 7. 한계
+
+- 결과의 정확도는 음성 인식 품질에 의존한다. 잡음이 많거나 발음이 불분명한 구간에서는 발언을 놓칠 수 있다.
+- 생성된 제출 파일은 반드시 직접 실행하여 확인해야 한다.
+- 무료 API의 사용량 한도로 인해 동시 사용자가 많으면 처리가 지연될 수 있다.
+- 구형 오피스 형식(ppt, doc, xls)은 지원하지 않는다.
+- 저작권이 있는 강의 영상은 저장소에 포함하지 않았다.
 
 ## 참고 자료
 
-- Gemini API — Video understanding: https://ai.google.dev/gemini-api/docs/video-understanding
-- Gemini API — Document understanding: https://ai.google.dev/gemini-api/docs/document-processing
-- Gemini API — Rate limits: https://ai.google.dev/gemini-api/docs/rate-limits
-- Hugging Face — Whisper: https://huggingface.co/openai/whisper-small
-- OpenCV 문서: https://docs.opencv.org/
-<!-- 참고한 블로그·영상·코드가 있으면 반드시 여기에 추가하세요 -->
-
-## 팀원
-
-| 이름 | 역할 |
-|---|---|
-| (조장) | 전체 흐름(pipeline), 웹 페이지(app), README |
-| | 영상 분할·음성 추출 (media) |
-| | Whisper 받아쓰기 (transcribe) |
-| | 화면 전환 감지(slides), Gemini 호출·프롬프트 (gemini, prompts) |
+- Gemini API 문서: https://ai.google.dev/gemini-api/docs
+- Groq 음성 인식 문서: https://console.groq.com/docs/speech-to-text
+- Gradio 문서: https://www.gradio.app/docs
+- mp4box.js: https://github.com/gpac/mp4box.js

@@ -1,4 +1,4 @@
-"""[담당 D] 분석한 강의 자료를 근거로 질문에 답하기."""
+"""분석한 강의 자료를 근거로 질문에 답하기."""
 import re
 from typing import Iterator
 
