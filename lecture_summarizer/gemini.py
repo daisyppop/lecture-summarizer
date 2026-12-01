@@ -7,6 +7,7 @@
 """
 import hashlib
 import os
+import re
 import shutil
 import threading
 import time
@@ -49,6 +50,12 @@ def _is_daily_quota(e: Exception) -> bool:
     return "PerDay" in msg or "per day" in msg.lower() or "daily" in msg.lower()
 
 
+def _blocked_for(e: Exception) -> float:
+    """하루 한도 오류에 적힌 '다시 시도까지 남은 시간'(retryDelay)을 읽는다. 없으면 1시간."""
+    m = re.search(r"retryDelay'?\"?:\s*'?\"?(\d+)s", str(e))
+    return float(m.group(1)) + 60 if m else EXHAUSTED_FOR
+
+
 def available_models(models: list[str]) -> list[str]:
     now = time.time()
     return [m for m in models if _EXHAUSTED.get(m, 0) < now]
@@ -81,6 +88,7 @@ class GeminiClient:
         # 한 모델이 바쁘거나(503) 응답이 없으면 바로 다음 모델로 넘어간다.
         self.models = [m.strip() for m in settings.model.split(",") if m.strip()]
         self.smart = [m.strip() for m in getattr(settings, "smart_model", "").split(",") if m.strip()] or self.models
+        self.submit = [m.strip() for m in getattr(settings, "submit_model", "").split(",") if m.strip()] or self.smart
         self.s = settings
         self.log = log
         self._last_request = 0.0
@@ -158,7 +166,7 @@ class GeminiClient:
                     return resp.text or ""
                 except errors.APIError as e:
                     if e.code == 429 and _is_daily_quota(e):
-                        _EXHAUSTED[model] = time.time() + EXHAUSTED_FOR
+                        _EXHAUSTED[model] = time.time() + _blocked_for(e)
                         self.log(f"  {model} 오늘 사용량 소진 → 건너뜀")
                         last_error = e
                         continue
@@ -200,7 +208,7 @@ class GeminiClient:
                 if started:  # 이미 답을 보내기 시작했으면 그대로 끝낸다
                     raise
                 if isinstance(e, errors.APIError) and e.code == 429 and _is_daily_quota(e):
-                    _EXHAUSTED[model] = time.time() + EXHAUSTED_FOR
+                    _EXHAUSTED[model] = time.time() + _blocked_for(e)
                 if isinstance(e, errors.APIError) and e.code == 400 and config.thinking_config:
                     config = _config(system=system)  # 생각 단계 설정을 못 받는 모델이면 빼고 다음 모델로
                 last_error = e

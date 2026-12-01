@@ -79,7 +79,7 @@ def build(gem, record: str, tasks_text: str, pages: str, profile: dict, request:
     text = gem.generate([prompts.SUBMIT_PROMPT.format(
         tasks=tasks_text or "(1차로 찾은 목록 없음 — 근거에서 직접 찾아라)", evidence=evidence,
         pages=(pages or "(없음)")[:60_000], who=who, request=request or "(없음)")],
-        think="high", models=getattr(gem, "smart", None))
+        think="high", models=getattr(gem, "submit", None) or getattr(gem, "smart", None))
     if "<<<FILE>>>" not in text:
         return None
     body = text.split("<<<FILE>>>", 1)[1]

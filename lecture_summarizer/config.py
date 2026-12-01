@@ -11,7 +11,8 @@ load_dotenv()
 class Settings:
     api_key: str
     model: str                  # 쉼표로 여러 개 적으면 앞에서부터 차례로 시도 (화면 설명 등 양이 많은 일)
-    smart_model: str            # 정확해야 하는 일(대화, 시험·과제 찾기, 정리본)에 쓰는 더 똑똑한 무료 모델
+    smart_model: str            # 대화·시험과제 찾기·정리본 (요청이 많아서 무료 한도가 넉넉한 모델)
+    submit_model: str           # 제출 파일(가장 중요, 강의당 1번) — 하루 한도가 작아도 더 똑똑한 모델 먼저
     request_timeout: float      # Gemini 요청 1건 최대 대기(초)
     chunk_minutes: float        # 긴 강의의 소리를 자를 단위(분). 이보다 짧으면 한 번에 정리
     direct_max_minutes: float   # 이 길이 이하 영상은 줄이지 않고 통째로 보냄
@@ -28,8 +29,11 @@ class Settings:
 def get_settings() -> Settings:
     return Settings(
         api_key=os.getenv("GEMINI_API_KEY", ""),
-        model=os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite,gemini-3.8-flash"),
-        smart_model=os.getenv("GEMINI_SMART_MODEL", "gemini-3.6-flash,gemini-3.8-flash,gemini-3.5-flash-lite"),
+        # gemini-3.8-flash는 무료로 쓸 수 있지만 늘 붐벼서(503, 4분 멈춤 후 504) 기본 목록에서 뺐다
+        model=os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite"),
+        smart_model=os.getenv("GEMINI_SMART_MODEL", "gemini-3.5-flash-lite"),
+        # gemini-3.6-flash는 무료 등급 하루 20번이라 제출 파일에만 쓴다(다 쓰면 자동으로 lite)
+        submit_model=os.getenv("GEMINI_SUBMIT_MODEL", "gemini-3.6-flash,gemini-3.5-flash-lite"),
         request_timeout=float(os.getenv("GEMINI_TIMEOUT_SEC", "240")),
         chunk_minutes=float(os.getenv("CHUNK_MINUTES", "15")),
         direct_max_minutes=float(os.getenv("DIRECT_MAX_MINUTES", "10")),
